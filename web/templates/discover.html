@@ -155,10 +155,17 @@
   </div>
 
   <div class="card" style="margin-bottom:16px;">
-    <h2 class="card-title">行业利润率</h2>
-    <p class="help" x-text="marginNote"></p>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">
+      <h2 class="card-title" style="margin:0;">行业利润率</h2>
+      <button type="button" class="btn btn-secondary btn-sm"
+              @click="toggleIndustryMargins()" :disabled="marginLoading">
+        <span x-text="marginLoading ? '读取中…' : (marginShow ? '隐藏' : '查看')"></span>
+      </button>
+      <span class="help" x-show="!marginShow && !marginLoading">按需加载，打开页面不再自动铺开上次截面</span>
+    </div>
+    <p class="help" x-show="marginShow" x-text="marginNote"></p>
     <p class="help" style="color:#b45309;" x-show="marginErr" x-text="marginErr"></p>
-    <div class="table-wrap" style="max-height:360px;overflow:auto;" x-show="marginRows.length">
+    <div class="table-wrap" style="max-height:360px;overflow:auto;" x-show="marginShow && marginRows.length">
       <table class="app-table text-xs">
         <thead>
           <tr>
@@ -261,7 +268,10 @@
   <div class="card" style="margin-top:16px;">
     <h2 class="card-title">板块轮动（可选）</h2>
     <p class="help">申万一级等权合成，看近期谁强；与过关池无先后依赖。</p>
-    <button type="button" class="btn btn-primary btn-sm" @click="runRotation()" :disabled="rotBusy">计算</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="btn btn-primary btn-sm" @click="runRotation()" :disabled="rotBusy">计算</button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="clearRotation()" :disabled="rotBusy">清除</button>
+    </div>
     <p class="help" x-show="rotNote" x-text="rotNote"></p>
     <div id="rotation-chart" style="margin-top:12px;"></div>
   </div>
@@ -290,6 +300,8 @@ function discoverPage() {
     marginRows: [],
     marginNote: '',
     marginErr: '',
+    marginShow: false,
+    marginLoading: false,
     fundBusy: false,
     fundMsg: '',
     fundErr: '',
@@ -335,7 +347,6 @@ function discoverPage() {
         this.loadFunnelSettings(),
         this.loadFundPool(),
         this.loadShortlist(),
-        this.loadIndustryMargins(),
       ]);
       if (this.fundPoolCount > 0 && !this.fundThresholdRows.length) {
         this.fundMsg = `磁盘上有上次过关表 ${this.fundPoolCount} 只。点「载入上次过关表」继续勾选；打开本页不再自动铺开。`;
@@ -353,7 +364,18 @@ function discoverPage() {
       if (ng && ng !== n) return `${n}（毛利${ng}）`;
       return String(n);
     },
+    async toggleIndustryMargins() {
+      if (this.marginShow) {
+        this.marginShow = false;
+        this.marginRows = [];
+        this.marginNote = '';
+        this.marginErr = '';
+        return;
+      }
+      await this.loadIndustryMargins();
+    },
     async loadIndustryMargins() {
+      this.marginLoading = true;
       this.marginErr = '';
       try {
         const d = await App.get('/api/screen/industry-margins');
@@ -361,13 +383,18 @@ function discoverPage() {
           this.marginErr = d.message || '行业利润率未算出';
           this.marginRows = [];
           this.marginNote = '';
+          this.marginShow = false;
           return;
         }
         this.marginRows = d.rows || [];
         this.marginNote = d.note || '';
+        this.marginShow = this.marginRows.length > 0;
       } catch (e) {
         this.marginErr = String(e);
         this.marginRows = [];
+        this.marginShow = false;
+      } finally {
+        this.marginLoading = false;
       }
     },
     async loadShortlist() {
@@ -512,20 +539,6 @@ function discoverPage() {
       await App.post('/api/watchlist/bulk', { codes, note: '选股短名单' });
       App.toast('已加入观察 ' + codes.length + ' 只', 'success');
     },
-    async loadFundamentalLatest() {
-      try {
-        const d = await App.get('/api/research/course-screen/latest');
-        if (!d.threshold_count && !d.industry_count && !d.pool_count) return;
-        this.fundPoolCount = d.pool_count || 0;
-        this.thresholdCount = d.threshold_count || 0;
-        this.industryCount = d.industry_count || 0;
-        if (d.pool_label) this.poolLabel = d.pool_label;
-        if (!this.fundMsg) {
-          this.fundMsg = `上次结果：口径「${this.poolLabel}」过关 ${this.fundPoolCount} 只（门槛 ${this.thresholdCount} / 行业分 ${this.industryCount}）。`;
-        }
-        await this.loadFundThresholdRows();
-      } catch (e) { /* 无缓存 */ }
-    },
     async loadFunnelSettings() {
       try {
         const d = await App.get('/api/settings/course-screen');
@@ -617,6 +630,13 @@ function discoverPage() {
     async runFundamental() {
       this.fundBusy = true;
       this.fundErr = '';
+      this.fundThresholdRows = [];
+      this.fundPoolCount = 0;
+      this.thresholdCount = 0;
+      this.industryCount = 0;
+      this.marginRows = [];
+      this.marginNote = '';
+      this.marginShow = false;
       this.fundMsg = '正在拉齐财务数据，同时跑硬门槛和行业分…';
       try {
         const d = await App.post('/api/research/course-screen', {}, { timeoutMs: 120000 });
@@ -633,6 +653,7 @@ function discoverPage() {
         if (d.pool_mode) this.funnel.pool_mode = d.pool_mode;
         this.fundMsg = `截至 ${d.asof}：门槛 ${this.thresholdCount} 只、行业分 ${this.industryCount} 只；当前「${this.poolLabel}」过关 ${this.fundPoolCount} 只。切口径会立刻换表。`;
         await this.loadFundThresholdRows();
+        await this.loadIndustryMargins();
       } catch (e) {
         const s = String(e);
         this.fundErr = s.startsWith('Error:') ? s.slice(6).trim() : s;
@@ -715,6 +736,18 @@ function discoverPage() {
         }
       } catch (e) { this.rotNote = String(e); }
       finally { this.rotBusy = false; }
+    },
+    async clearRotation() {
+      if (!window.confirm('清除屏幕上的轮动图，并删除上次缓存？')) return;
+      this.rotNote = '';
+      const el = document.getElementById('rotation-chart');
+      if (el) el.innerHTML = '';
+      try {
+        const d = await App.del('/api/research/rotation/latest');
+        this.rotNote = (d && d.message) || '已清除轮动结果。';
+      } catch (e) {
+        this.rotNote = '已清空屏幕；缓存删除失败：' + String(e);
+      }
     },
     async runRadar() {
       this.radarBusy = true;

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""发现页：龙头/形态雷达缓存读取与清除。"""
+"""发现页：龙头/板块轮动/形态雷达缓存读取与清除。"""
 from __future__ import annotations
 
 import re
@@ -44,6 +44,15 @@ def clear_dragon_latest() -> dict:
         path.unlink()
         removed = True
     return {"ok": True, "removed": removed, "message": "已清除龙头缓存" if removed else "没有可清除的龙头缓存"}
+
+
+def clear_rotation_latest() -> dict:
+    path = OUTPUT_DIR / "research" / "rotation_latest.csv"
+    removed = False
+    if path.is_file():
+        path.unlink()
+        removed = True
+    return {"ok": True, "removed": removed, "message": "已清除板块轮动缓存" if removed else "没有可清除的轮动缓存"}
 
 
 def pattern_radar_latest(top: int = 20) -> dict:

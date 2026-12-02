@@ -166,6 +166,7 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
       <button class="btn btn-primary btn-sm" type="button" @click="runRotation()" :disabled="rotBusy">板块轮动</button>
       <button class="btn btn-primary btn-sm" type="button" @click="runDragon()" :disabled="rotBusy">龙头候选</button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="clearRotDragon()" :disabled="rotBusy">清除</button>
     </div>
     <template x-if="rotMsg"><p class="text-sm" x-text="rotMsg"></p></template>
     <template x-if="rotPreview.length">
@@ -742,6 +743,18 @@ function reviewApp() {
         this.rotMsg = String(e);
       } finally {
         this.rotBusy = false;
+      }
+    },
+    async clearRotDragon() {
+      if (!window.confirm('清除屏幕上的龙头/轮动结果，并删除上次缓存？')) return;
+      this.rotPreview = [];
+      this.rotMsg = '';
+      try {
+        const a = await App.del('/api/research/rotation/latest');
+        const b = await App.del('/api/research/dragon/latest');
+        this.rotMsg = [a && a.message, b && b.message].filter(Boolean).join('；');
+      } catch (e) {
+        this.rotMsg = '已清空屏幕；缓存删除失败：' + String(e);
       }
     },
     async runDragon() {

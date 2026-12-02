@@ -27,6 +27,7 @@ from src.watchlist.store import add_watchlist, list_watchlist, remove_watchlist,
 from src.web.discover_api import (
     clear_dragon_latest,
     clear_pattern_radar_latest,
+    clear_rotation_latest,
     dragon_latest,
     pattern_radar_latest,
 )
@@ -920,6 +921,11 @@ def api_dragon_latest():
 @router.delete("/research/dragon/latest")
 def api_dragon_clear():
     return clear_dragon_latest()
+
+
+@router.delete("/research/rotation/latest")
+def api_rotation_clear():
+    return clear_rotation_latest()
 
 
 @router.post("/research/dragon")
