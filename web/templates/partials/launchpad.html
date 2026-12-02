@@ -1,0 +1,48 @@
+<div class="launchpad-backdrop" x-show="launchpadOpen" x-cloak @click="closeLaunchpad()"></div>
+<div class="launchpad-panel" x-show="launchpadOpen" x-cloak @click.outside="closeLaunchpad()">
+  <div class="launchpad-head">
+    <h2>更多功能</h2>
+    <button type="button" class="btn btn-secondary btn-sm" @click="closeLaunchpad()">关闭</button>
+  </div>
+  <p class="launchpad-hint">诊断、策略、回测与辅助工具。</p>
+
+  <h3 class="launchpad-group">研究路径</h3>
+  <div class="launchpad-grid">
+    <a href="/tech" class="launchpad-card {% if active=='tech' %}active{% endif %}" @click="closeLaunchpad()">
+      <span class="lp-title">诊断</span>
+      <span class="lp-desc">ADX 阶段与日 K</span>
+    </a>
+    <a href="/strategies" class="launchpad-card {% if active=='strategies' %}active{% endif %}" @click="closeLaunchpad()">
+      <span class="lp-title">策略</span>
+      <span class="lp-desc">阶段对照与目录</span>
+    </a>
+    <a href="/backtest" class="launchpad-card {% if active=='backtest' %}active{% endif %}" @click="closeLaunchpad()">
+      <span class="lp-title">回测</span>
+      <span class="lp-desc">净值与回撤验证</span>
+    </a>
+    <a href="/review" class="launchpad-card {% if active=='review' %}active{% endif %}" @click="closeLaunchpad()">
+      <span class="lp-title">研究台</span>
+      <span class="lp-desc">单票快照、因子、归因</span>
+    </a>
+  </div>
+
+  <h3 class="launchpad-group">交易辅助</h3>
+  <div class="launchpad-grid">
+    <a href="/plans" class="launchpad-card {% if active=='plans' %}active{% endif %}" @click="closeLaunchpad()">
+      <span class="lp-title">交易计划</span>
+      <span class="lp-desc">触发/止损/止盈</span>
+    </a>
+    <a href="/risk" class="launchpad-card {% if active=='risk' %}active{% endif %}" @click="closeLaunchpad()">
+      <span class="lp-title">风控</span>
+      <span class="lp-desc">持仓与提醒</span>
+    </a>
+  </div>
+
+  <h3 class="launchpad-group">系统</h3>
+  <div class="launchpad-grid">
+    <a href="/system" class="launchpad-card {% if active=='system' %}active{% endif %}" @click="closeLaunchpad()">
+      <span class="lp-title">系统</span>
+      <span class="lp-desc">健康检查、更新行情</span>
+    </a>
+  </div>
+</div>

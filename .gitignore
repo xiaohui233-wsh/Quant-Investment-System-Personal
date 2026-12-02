@@ -1,0 +1,41 @@
+# ----- 密钥与本地配置（严禁入库）-----
+.env
+third_party/charles_bundle/charles-nanobot/config.json
+
+# ----- Python -----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# ----- 本地运行产物：数据、日志、回测输出、账本 -----
+data/logs/
+data/preview/
+outputs/
+ledger/*.csv
+ledger/plans/
+
+# ----- AI 投研（Charles / nanobot）本地状态：会话、记忆、向量库、研报缓存 -----
+third_party/charles_bundle/charles-nanobot/.nanobot/
+third_party/charles_bundle/charles-nanobot/memory/
+third_party/charles_bundle/charles-nanobot/sessions/
+third_party/charles_bundle/charles-nanobot/output/
+third_party/charles_bundle/charles-nanobot/outputs/
+third_party/charles_bundle/charles-nanobot/reports/
+third_party/charles_bundle/charles-nanobot/data/
+third_party/charles_bundle/nanobot-main/case/
+
+# ----- 不公开的本地文档与 IDE 规则 -----
+docs/
+.cursor/
+
+# ----- vendored chan.py 的本地上游 git 备份（只占本地磁盘，不入库）-----
+third_party/chan.py/.git_upstream/
+
+# ----- 系统与编辑器 -----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

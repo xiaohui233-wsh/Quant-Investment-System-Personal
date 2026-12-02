@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block title %}技术看板 -- Xiaohui Trade{% endblock %}
+{% block plotly %}
+<script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+<script defer src="/static/js/charts.js?v=9"></script>
+{% endblock %}
+{% block content %}
+<div x-data="techPage()" x-init="init()">
+  <div class="page-head">
+    <h1>单票诊断</h1>
+    <p>
+      <strong>待诊断</strong> = 选股页勾选并保存的票，可点「移出」。
+      <strong>持仓与观察</strong> = 已经记账或长期跟踪的票。
+      空仓且无观察时列表为空，可在下方手输代码看日 K。
+      下一步：<a href="/strategies">选策略</a>（在「更多」）。
+    </p>
+  </div>
+  <template x-if="err"><p class="banner-err" x-text="err"></p></template>
+  <div class="card">
+    <div class="card-header" style="border:none;padding:0;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+      <span class="card-title">标的列表</span>
+      <span class="help" x-show="poolLabel" x-text="poolLabel"></span>
+      <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;">
+        <input type="text" class="form-input" x-model="q" placeholder="筛选代码或名称"
+               autocomplete="off" style="width:160px;padding:6px 8px;">
+        <button type="button" class="btn btn-sm"
+                :class="source === 'shortlist' ? 'btn-primary' : 'btn-secondary'"
+                @click="setSource('shortlist')">待诊断</button>
+        <button type="button" class="btn btn-sm"
+                :class="source === 'holdings' ? 'btn-primary' : 'btn-secondary'"
+                @click="setSource('holdings')">持仓与观察</button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="load()" :disabled="loading">刷新</button>
+      </div>
+    </div>
+    <p class="help" x-show="emptyMsg" x-text="emptyMsg"></p>
+    <p class="page-loading" x-show="loading"><span class="qa-loader">加载中<span class="qa-loader-dots"><i></i><i></i><i></i></span></span></p>
+    <div class="table-wrap" x-show="!loading || rows.length" style="max-height:360px;overflow:auto;">
+      <table class="app-table data-table">
+        <thead>
+          <tr>
+            <th>代码</th><th>名称</th><th>持仓</th><th>现价</th><th>1日%</th><th>5日%</th><th>ADX</th><th>阶段</th><th>方向</th>
+            <th x-show="source === 'shortlist'"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="r in visibleRows" :key="r.ts_code">
+            <tr @click="pick(r.ts_code)" class="is-clickable" :class="selected===r.ts_code ? 'row-active' : ''">
+              <td class="col-code" x-text="r.ts_code"></td>
+              <td x-text="r.name"></td>
+              <td x-text="r.shares !== '' && r.shares != null ? r.shares : '—'"></td>
+              <td x-text="r.last_price ?? '—'"></td>
+              <td :class="pnl(r.pct_1d)" x-text="fmt(r.pct_1d)"></td>
+              <td :class="pnl(r.pct_5d)" x-text="fmt(r.pct_5d)"></td>
+              <td x-text="fmtAdx(r.adx)"></td>
+              <td><span :class="'regime-'+r.regime" x-text="regimeLabel(r.regime)"></span></td>
+              <td><span :class="'dir-'+(r.direction||'flat')" x-text="dirLabel(r.direction)"></span></td>
+              <td x-show="source === 'shortlist'">
+                <button type="button" class="btn btn-secondary btn-sm" @click.stop="removeRow(r.ts_code)">移出</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <p class="help" x-show="hint" x-text="hint"></p>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 class="card-title">日 K · <span x-text="chartCode || '请点选上方一行，或手输代码'"></span></h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+      <input type="text" class="form-input" x-model="manualCode" placeholder="如 600519.SH"
+             autocomplete="off" style="width:160px;" @keydown.enter="pickManual()">
+      <button type="button" class="btn btn-secondary btn-sm" @click="pickManual()">看日 K</button>
+    </div>
+    <div id="tech-kline-chart" class="tech-kline-chart"></div>
+  </div>
+</div>
+<style>
+.row-active { background: var(--primary-light); }
+.pos { color: var(--danger); }
+.neg { color: var(--success); }
+.tech-kline-chart { width: 100%; min-height: 480px; }
+</style>
+<script>
+function techPage() {
+  return {
+    rows: [],
+    q: '',
+    hint: '',
+    err: '',
+    emptyMsg: '',
+    loading: false,
+    selected: '',
+    chartCode: '',
+    manualCode: '',
+    source: 'auto',
+    poolLabel: '',
+    get visibleRows() {
+      const q = (this.q || '').trim().toUpperCase();
+      if (!q) return this.rows;
+      return this.rows.filter((r) =>
+        (r.ts_code || '').toUpperCase().indexOf(q) >= 0 ||
+        (r.name || '').toUpperCase().indexOf(q) >= 0
+      );
+    },
+    init() {
+      const q = new URLSearchParams(window.location.search);
+      const s = (q.get('source') || '').toLowerCase();
+      const code = q.get('code');
+      if (s === 'shortlist' || s === 'holdings') this.source = s;
+      else if (s === 'desk') this.source = 'holdings';
+      else this.source = 'auto';
+      this.load().then(() => {
+        if (code) this.pick(code);
+      });
+    },
+    async setSource(s) {
+      this.source = s;
+      this.selected = '';
+      await this.load();
+    },
+    async load() {
+      this.loading = true;
+      this.err = '';
+      this.emptyMsg = '';
+      try {
+        const d = await App.get('/api/tech/board?source=' + encodeURIComponent(this.source));
+        if (!d.ok) throw new Error(d.message || '加载失败');
+        this.rows = d.rows || [];
+        this.source = d.source || this.source;
+        this.poolLabel = d.pool_label ? `当前：${d.pool_label}（${d.count} 只）` : '';
+        this.emptyMsg = d.message && !this.rows.length ? d.message : '';
+        this.hint = this.rows[0]?.hint || '';
+        if (this.rows.length && !this.selected) this.pick(this.rows[0].ts_code);
+      } catch (e) { this.err = String(e); }
+      finally { this.loading = false; }
+    },
+    regimeLabel(k) {
+      return { trend: '趋势', range: '震荡', gray: '过渡', unknown: '—' }[k] || k;
+    },
+    dirLabel(k) {
+      return { up: '偏多', down: '偏空', flat: '中性' }[k] || '—';
+    },
+    fmt(v) { if (v == null) return '—'; return (v>=0?'+':'')+Number(v).toFixed(2)+'%'; },
+    fmtAdx(v) {
+      if (v == null || v === '') return '—';
+      const n = Number(v);
+      return Number.isFinite(n) ? n.toFixed(1) : '—';
+    },
+    pnl(v) { if (v==null) return ''; return Number(v)>=0?'pos':'neg'; },
+    async removeRow(code) {
+      if (this.source !== 'shortlist' || !code) return;
+      const remain = this.rows.filter((r) => r.ts_code !== code).map((r) => r.ts_code);
+      const d = await App.post('/api/screen/shortlist', { codes: remain, note: '诊断移出' });
+      if (d && d.ok === false) {
+        this.err = d.message || '移出失败';
+        return;
+      }
+      this.rows = this.rows.filter((r) => r.ts_code !== code);
+      this.poolLabel = `当前：待诊断（${this.rows.length} 只）`;
+      if (!this.rows.length) {
+        this.emptyMsg = '还没有待诊断名单。到选股页在过关表勾选，点「保存勾选」。';
+        this.selected = '';
+        this.chartCode = '';
+        this.hint = '';
+        return;
+      }
+      if (this.selected === code) {
+        this.selected = '';
+        await this.pick(this.rows[0].ts_code);
+      }
+    },
+    async pickManual() {
+      const code = (this.manualCode || '').trim().toUpperCase();
+      if (!code) return;
+      await this.pick(code);
+    },
+    async pick(code) {
+      this.selected = code;
+      this.chartCode = code;
+      this.manualCode = code;
+      const kl = await App.get('/api/market/kline?ts_code='+encodeURIComponent(code)+'&count=750');
+      if (kl.ok && kl.bars) {
+        ChartKit.renderCandlestick('tech-kline-chart', kl.bars, kl.name + ' ' + kl.ts_code);
+      } else {
+        this.err = (kl && kl.message) || ('无法加载日 K：' + code);
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,17 @@
+{# workflow_step: morning | discover | live #}
+<nav class="workflow-strip" aria-label="空仓日常主路径">
+  <a href="/morning" class="wf-step {% if workflow_step == 'morning' %}wf-active{% endif %}">
+    <span class="wf-num">1</span>
+    <span class="wf-label">晨会</span>
+  </a>
+  <span class="wf-arrow" aria-hidden="true">→</span>
+  <a href="/discover" class="wf-step {% if workflow_step == 'discover' %}wf-active{% endif %}">
+    <span class="wf-num">2</span>
+    <span class="wf-label">选股</span>
+  </a>
+  <span class="wf-arrow" aria-hidden="true">→</span>
+  <a href="/live" class="wf-step {% if workflow_step == 'live' %}wf-active{% endif %}">
+    <span class="wf-num">3</span>
+    <span class="wf-label">实盘</span>
+  </a>
+</nav>

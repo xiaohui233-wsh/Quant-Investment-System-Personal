@@ -1,0 +1,860 @@
+{% extends "base.html" %}
+{% block title %}复盘 & 研究 -- Xiaohui Trade{% endblock %}
+{% block plotly %}
+<script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+<script defer src="/static/js/charts.js?v=9"></script>
+{% endblock %}
+{% block content %}
+<div x-data="reviewApp()" x-init="init()">
+  <div class="page-head">
+    <h1>研究台</h1>
+    <p>任意代码快照与进阶研究。选股请到 <a href="/discover">选股</a>。</p>
+  </div>
+
+  <div class="page-split review-split">
+    <div class="card">
+      <h2 style="font-size:16px;font-weight:600;margin:0 0 12px;">单票快照</h2>
+      <p class="help" style="margin:0 0 10px;">输入股票、ETF 或现货代码（如 XAUUSD.SPOT），查看最近收盘、日 K 与 ADX 阶段（日频，非盘中）。</p>
+      <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+        <input type="text" class="form-input" list="review-code-datalist"
+               placeholder="下拉点选或输入代码" x-model="code" autocomplete="off" style="flex:1;min-width:140px;">
+        <button class="btn btn-primary btn-sm" type="button" @click="loadSymbol()" :disabled="busy">
+          <span x-text="busy ? '加载中…' : '查看行情'"></span>
+        </button>
+        <button class="btn btn-secondary btn-sm" type="button" @click="loadRegime()" :disabled="regimeBusy">
+          <span x-text="regimeBusy ? '计算中…' : 'ADX 阶段'"></span>
+        </button>
+      </div>
+      <template x-if="regimeMsg"><p class="banner-err" style="margin-bottom:8px;" x-show="!regime.ok" x-text="regimeMsg"></p></template>
+      <template x-if="regime.ok">
+        <div class="banner" style="margin-bottom:12px;">
+          <span class="banner-text">
+            截止 <span x-text="regime.asof"></span> · 阶段：<strong :class="'regime-'+regime.regime" x-text="regimeLabel(regime.regime)"></strong>
+            · 方向：<strong :class="'dir-'+(regime.direction||'flat')" x-text="dirLabel(regime.direction)"></strong>
+            · ADX <span x-text="fmtAdx(regime.adx)"></span>（<span x-text="slopeLabel(regime.adx_slope)"></span>）
+          </span>
+        </div>
+        <p class="help" style="margin:0 0 4px;" x-text="regime.hint"></p>
+        <p class="help" style="margin:0 0 12px;" x-text="'方向依据：' + (regime.direction_hint || '')"></p>
+      </template>
+      <template x-if="symErr"><p class="banner-err" x-text="symErr"></p></template>
+      <div x-show="!!sym.ok" x-cloak>
+        <p class="text-sm" style="margin:0 0 8px;">
+          <strong x-text="sym.name"></strong>
+          <span class="help" x-text="'（' + (sym.ts_code || '') + '）'"></span>
+          · 最近收盘 <span x-text="sym.last_close"></span>
+          · 截至 <span x-text="sym.asof"></span>
+        </p>
+        <div id="review-kline-chart" class="review-kline"></div>
+        <details class="help">
+          <summary>近 5 个交易日（表）</summary>
+          <table class="app-table text-xs" style="margin-top:8px;">
+            <thead><tr><th>日期</th><th>收盘</th><th>成交量</th></tr></thead>
+            <tbody>
+              <template x-for="b in (sym.bars || [])" :key="b.trade_date">
+                <tr>
+                  <td x-text="b.trade_date"></td>
+                  <td x-text="b.close"></td>
+                  <td x-text="b.vol"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </details>
+      </div>
+    </div>
+
+    <div class="card review-db">
+      <div class="card-header">
+        <span class="card-title">本地行情库</span>
+        <button class="btn btn-secondary btn-sm" type="button" @click="loadSummary()" :disabled="busy">刷新</button>
+      </div>
+      <p class="help" style="margin-top:8px;" x-show="summary.last_daily">
+        日线最新交易日：<strong x-text="summary.last_daily"></strong>
+      </p>
+      <div class="table-wrap review-db-table">
+        <table class="app-table" x-show="summary.tables?.length" style="font-size:13px;">
+          <thead><tr><th>数据集</th><th class="text-right">行数</th><th>状态</th></tr></thead>
+          <tbody>
+            <template x-for="t in summary.tables" :key="t.table">
+              <tr>
+                <td x-text="tableLabel(t.table)"></td>
+                <td class="text-right" x-text="t.rows != null ? t.rows.toLocaleString() : '—'"></td>
+                <td x-text="App.healthStatusText(t.status)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <p class="help review-db-foot">数据偏旧时，请到 <a href="/system">系统</a> 页更新行情。</p>
+    </div>
+  </div>
+
+  <details class="card" style="margin-top:16px;padding:16px;">
+    <summary style="cursor:pointer;font-weight:600;font-size:15px;">高级研究（舆情、因子、归因、工作流…）</summary>
+    <div style="margin-top:12px;">
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">五步法研报</h2>
+    <p class="help">需先上传并索引研报 PDF；分析调用大模型，通常需数分钟。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+      <label class="text-sm">公司名
+        <input class="form-input" type="text" x-model="fiveName" placeholder="如 贵州茅台" style="width:160px;margin-top:4px;">
+      </label>
+      <button class="btn btn-primary btn-sm" type="button" @click="runFiveStep()" :disabled="fiveBusy">
+        <span x-text="fiveBusy ? '分析中…' : '运行五步法'"></span>
+      </button>
+    </div>
+    <p class="text-sm" style="margin-top:8px;" x-show="fiveMsg" x-text="fiveMsg"></p>
+    <template x-if="fivePreview.length">
+      <ul class="help" style="margin-top:8px;font-size:12px;">
+        <template x-for="p in fivePreview" :key="p.step">
+          <li><strong x-text="p.name"></strong>：<span x-text="p.excerpt"></span></li>
+        </template>
+      </ul>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">舆情（东财新闻 + LLM 标注）</h2>
+    <p class="help">结果写入本地库；重大新闻进入提醒流，不自动改仓。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+      <label class="text-sm">代码
+        <input class="form-input" type="text" x-model="newsCode" list="review-code-datalist"
+               placeholder="下拉点选或输入代码" autocomplete="off" style="width:160px;margin-top:4px;">
+      </label>
+      <button class="btn btn-primary btn-sm" type="button" @click="runNews()" :disabled="newsBusy">采集并标注</button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="loadNews()" :disabled="newsBusy">只读库</button>
+    </div>
+    <template x-if="newsMsg"><p class="text-sm" x-text="newsMsg"></p></template>
+    <template x-if="newsItems.length">
+      <table class="app-table text-xs" style="margin-top:8px;">
+        <thead><tr><th>代码</th><th>标题</th><th>情感</th><th>重大</th></tr></thead>
+        <tbody>
+          <template x-for="(n,i) in newsItems" :key="i">
+            <tr>
+              <td x-text="n.ts_code"></td>
+              <td x-text="n.title"></td>
+              <td x-text="n.sentiment"></td>
+              <td x-text="n.is_important ? '是' : ''"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">主力识别（模拟 tick）</h2>
+    <p class="help">微观结构演示：散户 / RL 做市 / RL 拆单。模拟数据，不进实盘信号。</p>
+    <button class="btn btn-primary btn-sm" type="button" @click="runMicro()" :disabled="microBusy">
+      <span x-text="microBusy ? '训练中…' : '跑模拟分类'"></span>
+    </button>
+    <template x-if="microMsg"><p class="text-sm" style="margin-top:8px;" x-text="microMsg"></p></template>
+    <template x-if="micro.ok">
+      <div style="margin-top:8px;font-size:13px;">
+        <p>样本 <span x-text="micro.n_samples"></span>，训练准确率 <span x-text="micro.train_acc"></span>，测试 <span x-text="micro.test_acc"></span></p>
+        <p class="help" x-text="micro.hints.rl_mm"></p>
+        <p class="help" x-text="micro.hints.rl_twap"></p>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">龙头 / 板块轮动（研究候选）</h2>
+    <p class="help">不晋升运行信号。龙头为日频回放；轮动为申万一级成分等权。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+      <button class="btn btn-primary btn-sm" type="button" @click="runRotation()" :disabled="rotBusy">板块轮动</button>
+      <button class="btn btn-primary btn-sm" type="button" @click="runDragon()" :disabled="rotBusy">龙头候选</button>
+    </div>
+    <template x-if="rotMsg"><p class="text-sm" x-text="rotMsg"></p></template>
+    <template x-if="rotPreview.length">
+      <table class="app-table text-xs" style="margin-top:8px;">
+        <thead><tr>
+          <template x-for="(v,k) in rotPreview[0]" :key="k"><th x-text="k"></th></template>
+        </tr></thead>
+        <tbody>
+          <template x-for="(row,i) in rotPreview" :key="i">
+            <tr><template x-for="(v,k) in row" :key="k"><td x-text="v"></td></template></tr>
+          </template>
+        </tbody>
+      </table>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">团队工作流（终点建议单）</h2>
+    <p class="help">多角色工作流：读舆情、形成意向与风控结论，并生成建议单；不向柜台发单，熔断仅提醒、不锁账户。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+      <label class="text-sm">代码
+        <input class="form-input" type="text" x-model="wfCode" list="review-code-datalist"
+               placeholder="下拉点选或输入" autocomplete="off" style="width:140px;margin-top:4px;">
+      </label>
+      <label class="text-sm">方向
+        <select class="form-input" x-model="wfSide" style="margin-top:4px;">
+          <option value="buy">买入</option>
+          <option value="sell">卖出</option>
+        </select>
+      </label>
+      <label class="text-sm">金额
+        <input class="form-input" type="number" x-model.number="wfAmount" placeholder="金额" style="width:120px;margin-top:4px;">
+      </label>
+      <button class="btn btn-primary btn-sm" type="button" @click="runWorkflow()" :disabled="wfBusy">跑工作流</button>
+    </div>
+    <template x-if="wfMsg"><p class="text-sm" style="margin-top:8px;" x-text="wfMsg"></p></template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">选股筛选（网页一键）</h2>
+    <p class="help" style="margin-bottom:12px;">结果保存在本机，可在下方列表预览；深度回测见 <a href="/backtest">回测</a>。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+      <button class="btn btn-primary btn-sm" type="button" @click="runCourseScreen()" :disabled="screenBusy">
+        <span x-text="screenBusy ? '基本面财务筛选中…' : '基本面财务筛选'"></span>
+      </button>
+      <label class="text-xs text-gray-600" style="display:flex;align-items:center;gap:4px;">
+        雷达回看
+        <input type="number" class="form-input" style="width:64px;" min="5" max="120" x-model.number="radarLookback">
+      </label>
+      <button class="btn btn-primary btn-sm" type="button" @click="runRadar()" :disabled="screenBusy">
+        形态雷达
+      </button>
+    </div>
+    <template x-if="screenMsg"><p class="text-sm text-gray-700" x-text="screenMsg"></p></template>
+    <template x-if="courseResult.threshold_preview?.length">
+      <h3 class="text-sm font-semibold" style="margin-top:12px;">阈值漏斗（前 15 行）</h3>
+      <div style="overflow:auto;max-height:220px;">
+        <table class="app-table text-xs">
+          <thead><tr>
+            <template x-for="(v,k) in courseResult.threshold_preview[0]" :key="k">
+              <th x-text="k"></th>
+            </template>
+          </tr></thead>
+          <tbody>
+            <template x-for="(row,i) in courseResult.threshold_preview" :key="i">
+              <tr>
+                <template x-for="(v,k) in row" :key="k">
+                  <td x-text="v"></td>
+                </template>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+    <template x-if="radarResult.preview?.length">
+      <h3 class="text-sm font-semibold" style="margin-top:12px;">形态雷达命中</h3>
+      <div style="overflow:auto;max-height:200px;">
+        <table class="app-table text-xs">
+          <thead><tr>
+            <template x-for="(v,k) in radarResult.preview[0]" :key="k">
+              <th x-text="k"></th>
+            </template>
+          </tr></thead>
+          <tbody>
+            <template x-for="(row,i) in radarResult.preview" :key="i">
+              <tr>
+                <template x-for="(v,k) in row" :key="k">
+                  <td x-text="v"></td>
+                </template>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+    <h3 class="text-sm font-semibold" style="margin:16px 0 8px;">近期产出 CSV</h3>
+    <p class="help" style="margin:0 0 8px;">本页「基本面财务筛选」「形态雷达」写出的结果表；点「预览」看前几行。勾选过关池请到选股页。</p>
+    <template x-if="!screenFiles.length"><p class="help">暂无。跑筛选后点「刷新列表」。</p></template>
+    <ul class="list-clip-5" style="list-style:none;padding:0;margin:0;" x-show="screenFiles.length">
+      <template x-for="f in screenFiles" :key="f.path">
+        <li style="margin-bottom:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span style="font-size:13px;font-weight:600;" x-text="csvFileTitle(f.path)"></span>
+          <span class="text-xs text-gray-500" x-text="f.mtime_text || ''"></span>
+          <button class="btn btn-secondary btn-sm" type="button" @click="previewCsv(f.path)" :disabled="screenBusy">预览</button>
+        </li>
+      </template>
+    </ul>
+    <template x-if="csvPreview.rows && csvPreview.rows.length">
+      <div style="margin-top:12px;">
+        <p class="text-xs text-gray-600" style="margin:0 0 6px;">预览 <strong x-text="csvFileTitle(csvPreview.path)"></strong>（共 <span x-text="csvPreview.total"></span> 行，表内最多 25 行）</p>
+        <div style="overflow:auto;max-height:320px;border:1px solid #e5e7eb;border-radius:8px;">
+          <table class="app-table text-xs">
+            <thead><tr>
+              <template x-for="(v,k) in csvPreview.rows[0]" :key="k"><th x-text="k"></th></template>
+            </tr></thead>
+            <tbody>
+              <template x-for="(row,i) in csvPreview.rows" :key="'r'+i">
+                <tr><template x-for="(v,k) in row" :key="k"><td x-text="v"></td></template></tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </template>
+    <button class="btn btn-secondary btn-sm" type="button" @click="loadScreens()" style="margin-top:8px;">刷新列表</button>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">因子 IC（技术链前置）</h2>
+    <p class="help" style="margin-bottom:8px;">耗时较长，完成后可用于技术选股回测。</p>
+    <button class="btn btn-primary btn-sm" type="button" @click="runFactorIc()" :disabled="icBusy">
+      <span x-text="icBusy ? 'IC 计算中…' : '跑截面 IC'"></span>
+    </button>
+    <template x-if="icMsg"><p class="text-sm" style="margin-top:8px;" x-text="icMsg"></p></template>
+    <template x-if="icPreview.length">
+      <div style="overflow:auto;max-height:200px;margin-top:8px;">
+        <table class="app-table text-xs">
+          <thead><tr>
+            <template x-for="(v,k) in icPreview[0]" :key="k"><th x-text="k"></th></template>
+          </tr></thead>
+          <tbody>
+            <template x-for="(row,i) in icPreview" :key="i">
+              <tr><template x-for="(v,k) in row" :key="k"><td x-text="v"></td></template></tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">账本绩效（QuantStats 摘要）</h2>
+    <p class="help">按成交记录与日收盘重建净值曲线。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button class="btn btn-secondary btn-sm" type="button" @click="loadLedgerPerf()" :disabled="perfBusy">刷新指标</button>
+      <button class="btn btn-primary btn-sm" type="button" @click="genPerfHtml()" :disabled="perfGenBusy">网页生成 HTML</button>
+      <a class="btn btn-primary btn-sm" href="/api/review/perf-html" target="_blank" rel="noopener">打开 HTML</a>
+    </div>
+    <p class="help" x-show="perfGenMsg" x-text="perfGenMsg"></p>
+    <template x-if="perfMsg"><p class="text-sm" style="margin-top:8px;" :class="perf.ok ? 'text-gray-700' : 'text-rose-700'" x-text="perfMsg"></p></template>
+    <template x-if="perf.ok">
+      <p class="text-xs text-gray-600">区间 <span x-text="perf.start"></span> ~ <span x-text="perf.end"></span>，成交 <span x-text="perf.fills"></span> 笔</p>
+      <p class="text-sm" style="margin-top:6px;">
+        总收益 <span x-text="fmtPct(perf.metrics.total_return)"></span> |
+        CAGR <span x-text="fmtPct(perf.metrics.cagr)"></span> |
+        回撤 <span x-text="fmtPct(perf.metrics.max_drawdown)"></span> |
+        夏普 <span x-text="Number(perf.metrics.sharpe).toFixed(2)"></span>
+      </p>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">Brinson 归因</h2>
+    <p class="help">期初持仓相对沪深300 申万一级行业；展示配置/选股/交互效应。不自动改仓。</p>
+    <button class="btn btn-primary btn-sm" type="button" @click="runBrinson()" :disabled="brinsonBusy">
+      <span x-text="brinsonBusy ? '计算中…' : '跑区间归因'"></span>
+    </button>
+    <template x-if="brinsonMsg"><p class="text-sm" style="margin-top:8px;" x-text="brinsonMsg"></p></template>
+    <template x-if="brinson.ok">
+      <div style="margin-top:8px;font-size:13px;">
+        <p>区间 <span x-text="brinson.start"></span> ~ <span x-text="brinson.end"></span></p>
+        <p>组合 <span x-text="fmtPct(brinson.portfolio_return)"></span> |
+          基准 <span x-text="fmtPct(brinson.benchmark_return)"></span> |
+          超额 <span x-text="fmtPct(brinson.excess_return)"></span></p>
+        <p>配置 <span x-text="fmtPct(brinson.allocation_effect)"></span> |
+          选股 <span x-text="fmtPct(brinson.selection_effect)"></span> |
+          交互 <span x-text="fmtPct(brinson.interaction_effect)"></span></p>
+      </div>
+    </template>
+    <template x-if="brinson.by_industry?.length">
+      <div style="overflow:auto;max-height:200px;margin-top:8px;">
+        <table class="app-table text-xs">
+          <thead><tr>
+            <template x-for="(v,k) in brinson.by_industry[0]" :key="k"><th x-text="k"></th></template>
+          </tr></thead>
+          <tbody>
+            <template x-for="(row,i) in brinson.by_industry" :key="i">
+              <tr><template x-for="(v,k) in row" :key="k"><td x-text="v"></td></template></tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">Walk-Forward</h2>
+    <p class="help">滚动样本内选参、样本外检验；默认双均线金叉死叉，标的可在下方修改。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+      <label class="text-sm">代码
+        <input class="form-input" type="text" x-model="wfCode2" list="review-code-datalist"
+               placeholder="下拉点选或输入" autocomplete="off" style="width:140px;margin-top:4px;">
+      </label>
+      <label class="text-sm">策略
+        <select class="form-input" x-model="wfStrategy" style="margin-top:4px;">
+          <option value="double_ma">双均线金叉死叉</option>
+          <option value="bollinger">布林带上下轨反转</option>
+        </select>
+      </label>
+      <button class="btn btn-primary btn-sm" type="button" @click="runWF()" :disabled="wf2Busy">
+        <span x-text="wf2Busy ? '滚动中…' : '跑 Walk-Forward'"></span>
+      </button>
+    </div>
+    <template x-if="wf2Msg"><p class="text-sm" style="margin-top:8px;white-space:pre-wrap;" x-text="wf2Msg"></p></template>
+    <template x-if="wf2.by_window?.length">
+      <div style="overflow:auto;max-height:200px;margin-top:8px;">
+        <table class="app-table text-xs">
+          <thead><tr>
+            <template x-for="(v,k) in wf2.by_window[0]" :key="k"><th x-text="k"></th></template>
+          </tr></thead>
+          <tbody>
+            <template x-for="(row,i) in wf2.by_window" :key="i">
+              <tr><template x-for="(v,k) in row" :key="k"><td x-text="v"></td></template></tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">策略生命周期</h2>
+    <p class="help">五阶段评估；建议资金占比仅进入提醒，不自动改仓。</p>
+    <button class="btn btn-primary btn-sm" type="button" @click="runLife()" :disabled="lifeBusy">
+      <span x-text="lifeBusy ? '评估中…' : '评估并写提醒'"></span>
+    </button>
+    <template x-if="lifeMsg"><p class="text-sm" style="margin-top:8px;" x-text="lifeMsg"></p></template>
+    <template x-if="life.strategies?.length">
+      <table class="app-table text-xs" style="margin-top:8px;">
+        <thead><tr><th>策略</th><th>阶段</th><th>Sharpe30d</th><th>建议资金</th></tr></thead>
+        <tbody>
+          <template x-for="s in life.strategies" :key="s.name">
+            <tr>
+              <td x-text="s.name"></td>
+              <td x-text="s.stage"></td>
+              <td x-text="Number(s.sharpe_30d).toFixed(2)"></td>
+              <td x-text="fmtPct(s.suggested_pct)"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </template>
+  </div>
+
+    </div>
+  </details>
+  <datalist id="review-code-datalist">
+    <template x-for="c in codePicks" :key="c.ts_code">
+      <option :value="c.ts_code" :label="App.codePickLabel(c)"></option>
+    </template>
+  </datalist>
+</div>
+<script>
+function reviewApp() {
+  return {
+    busy: false,
+    screenBusy: false,
+    regimeBusy: false,
+    summary: {},
+    code: '',
+    codePicks: [],
+    sym: {},
+    symErr: '',
+    regime: {},
+    regimeMsg: '',
+    screenMsg: '',
+    courseResult: {},
+    radarResult: {},
+    radarLookback: 30,
+    csvPreview: {},
+    screenFiles: [],
+    csvLabels: {
+      'course_threshold.csv': '基本面阈值漏斗',
+      'course_industry.csv': '基本面行业打分',
+      'etf_screen.csv': 'ETF 筛选',
+      'etf_alloc.csv': 'ETF 配置',
+      'etf_alloc_full.csv': 'ETF 配置全量',
+      'etf_hold_div.csv': 'ETF 持有分红',
+      'etf_hold_compare.csv': 'ETF 持有对比',
+    },
+    csvFileName(path) {
+      if (!path) return '';
+      const p = String(path).replace(/\\/g, '/');
+      const i = p.lastIndexOf('/');
+      return i >= 0 ? p.slice(i + 1) : p;
+    },
+    csvFileTitle(path) {
+      const name = this.csvFileName(path);
+      if (this.csvLabels[name]) return this.csvLabels[name];
+      if (name.indexOf('radar_') === 0 && name.slice(-4) === '.csv') {
+        return '形态雷达 ' + name.slice(6, -4);
+      }
+      const hit = (this.screenFiles || []).find((f) => f.path === path);
+      if (hit && hit.label) return hit.label;
+      return name;
+    },
+    icBusy: false,
+    icMsg: '',
+    icPreview: [],
+    perf: {},
+    perfMsg: '',
+    perfBusy: false,
+    perfGenBusy: false,
+    perfGenMsg: '',
+    newsCode: '',
+    newsBusy: false,
+    newsMsg: '',
+    newsItems: [],
+    microBusy: false,
+    microMsg: '',
+    micro: {},
+    rotBusy: false,
+    rotMsg: '',
+    rotPreview: [],
+    wfCode: '',
+    wfSide: 'buy',
+    wfAmount: 50000,
+    wfBusy: false,
+    wfMsg: '',
+    brinsonBusy: false,
+    brinsonMsg: '',
+    brinson: {},
+    fiveName: '贵州茅台',
+    fiveBusy: false,
+    fiveMsg: '',
+    fivePreview: [],
+    wfCode2: '',
+    wfStrategy: 'double_ma',
+    wf2Busy: false,
+    wf2Msg: '',
+    wf2: {},
+    lifeBusy: false,
+    lifeMsg: '',
+    life: {},
+    fmtPct(v) {
+      const n = Number(v);
+      if (Number.isNaN(n)) return '—';
+      return (n * 100).toFixed(2) + '%';
+    },
+    fmtAdx(v) {
+      if (v == null || v === '') return '—';
+      const n = Number(v);
+      return Number.isFinite(n) ? n.toFixed(1) : '—';
+    },
+    async init() {
+      try {
+        const picks = await App.loadCodePicks();
+        this.codePicks = picks.items || [];
+        const pref = picks.preferred || '';
+        if (pref) {
+          if (!this.code) this.code = pref;
+          if (!this.newsCode) this.newsCode = pref;
+          if (!this.wfCode) this.wfCode = pref;
+          if (!this.wfCode2) this.wfCode2 = pref;
+        }
+      } catch (e) {
+        this.codePicks = [];
+      }
+      await this.loadSummary();
+      await this.loadScreens();
+      await this.loadLedgerPerf();
+      await this.loadNews();
+    },
+    async loadSummary() {
+      this.busy = true;
+      try {
+        this.summary = await App.get('/api/data/summary');
+      } catch (e) {
+        this.summary = { tables: [], message: String(e) };
+      } finally {
+        this.busy = false;
+      }
+    },
+    regimeLabel(k) {
+      return { trend: '趋势', range: '震荡', gray: '过渡', unknown: '—' }[k] || k;
+    },
+    dirLabel(k) {
+      return { up: '偏多', down: '偏空', flat: '中性' }[k] || '—';
+    },
+    slopeLabel(k) {
+      return { up: '上行', down: '回落', flat: '走平' }[k] || '—';
+    },
+    tableLabel(t) {
+      const m = {
+        trade_stock_daily: '股票日线',
+        trade_stock_daily_basic: '股票每日指标',
+        trade_stock_fina_indicator: '财务指标',
+        trade_fund_basic: '基金基础',
+        trade_index_daily: '指数日线',
+        trade_spot_daily: '现货日线',
+      };
+      return m[t] || '数据表';
+    },
+    async loadSymbol() {
+      this.busy = true;
+      this.symErr = '';
+      this.sym = {};
+      const code = this.code.trim();
+      try {
+        this.sym = await App.get('/api/data/symbol?ts_code=' + encodeURIComponent(code));
+        if (!this.sym.ok) {
+          this.symErr = this.sym.message || '查询失败';
+          return;
+        }
+        await this.$nextTick();
+        const kl = await App.get('/api/market/kline?ts_code=' + encodeURIComponent(code) + '&count=750');
+        if (kl.ok && kl.bars && window.ChartKit) {
+          ChartKit.renderCandlestick('review-kline-chart', kl.bars, (kl.name || code) + ' 日 K', { compact: true, height: 300 });
+        } else if (!kl.ok) {
+          this.symErr = kl.message || 'K 线加载失败';
+        }
+      } catch (e) {
+        this.symErr = String(e);
+        this.sym = {};
+      } finally {
+        this.busy = false;
+      }
+    },
+    async loadScreens() {
+      try {
+        const r = await App.get('/api/research/screen-files');
+        this.screenFiles = r.items || [];
+      } catch (e) {
+        this.screenFiles = [];
+      }
+    },
+    async loadRegime() {
+      this.regimeBusy = true;
+      this.regimeMsg = '';
+      this.regime = {};
+      try {
+        const r = await App.post('/api/research/regime', { ts_code: this.code.trim() });
+        this.regime = r;
+        this.regimeMsg = r.ok ? '' : (r.message || r.error || 'ADX 计算失败');
+      } catch (e) {
+        this.regimeMsg = String(e);
+      } finally {
+        this.regimeBusy = false;
+      }
+    },
+    async runCourseScreen() {
+      this.screenBusy = true;
+      this.screenMsg = '正在扫描全市场财务…';
+      this.courseResult = {};
+      try {
+        const r = await App.post('/api/research/course-screen', {});
+        this.courseResult = r;
+        this.screenMsg = `基准日 ${r.asof}：阈值 ${r.threshold_count} 只，行业内 ${r.industry_count} 只`;
+        await this.loadScreens();
+      } catch (e) {
+        this.screenMsg = String(e);
+      } finally {
+        this.screenBusy = false;
+      }
+    },
+    async runRadar() {
+      this.screenBusy = true;
+      this.screenMsg = '形态雷达扫描中（主仓全市场）…';
+      this.radarResult = {};
+      try {
+        const r = await App.post('/api/research/pattern-radar', { lookback: this.radarLookback, top: 20 });
+        this.radarResult = r;
+        this.screenMsg = r.hits ? `命中 ${r.hits} 只（${r.asof}）` : `无命中（${r.asof}）`;
+        await this.loadScreens();
+      } catch (e) {
+        this.screenMsg = String(e);
+      } finally {
+        this.screenBusy = false;
+      }
+    },
+    async previewCsv(path) {
+      this.screenBusy = true;
+      try {
+        this.csvPreview = await App.get('/api/research/csv-preview?path=' + encodeURIComponent(path));
+      } catch (e) {
+        this.screenMsg = String(e);
+        this.csvPreview = {};
+      } finally {
+        this.screenBusy = false;
+      }
+    },
+    async runFactorIc() {
+      this.icBusy = true;
+      this.icMsg = '截面 IC 统计中…';
+      this.icPreview = [];
+      try {
+        const r = await App.post('/api/research/factor-ic', {});
+        this.icPreview = r.ic_preview || [];
+        this.icMsg = `基准日 ${r.asof}，共 ${r.factor_count} 个因子；结果已保存，可在回测页使用。`;
+      } catch (e) {
+        this.icMsg = String(e);
+      } finally {
+        this.icBusy = false;
+      }
+    },
+    async loadLedgerPerf() {
+      this.perfBusy = true;
+      this.perfMsg = '';
+      try {
+        this.perf = await App.get('/api/review/ledger-perf');
+        this.perfMsg = this.perf.ok ? '' : (this.perf.message || '无数据');
+      } catch (e) {
+        this.perfMsg = String(e);
+        this.perf = {};
+      } finally {
+        this.perfBusy = false;
+      }
+    },
+    async genPerfHtml() {
+      this.perfGenBusy = true;
+      this.perfGenMsg = '生成中…';
+      try {
+        const r = await App.post('/api/review/generate-perf', { with_llm: false });
+        if (!r.ok) throw new Error(r.message || '失败');
+        this.perfGenMsg = '已生成，可点「打开 HTML」';
+        await this.loadLedgerPerf();
+      } catch (e) {
+        this.perfGenMsg = String(e);
+      } finally {
+        this.perfGenBusy = false;
+      }
+    },
+    async loadNews() {
+      try {
+        const r = await App.get('/api/intel/news?ts_code=' + encodeURIComponent(this.newsCode.trim()) + '&limit=12');
+        this.newsItems = r.items || [];
+      } catch (e) {
+        this.newsItems = [];
+      }
+    },
+    async runNews() {
+      this.newsBusy = true;
+      this.newsMsg = '采集并标注中…';
+      try {
+        const r = await App.post('/api/intel/news', { ts_code: this.newsCode.trim() });
+        this.newsItems = r.items || [];
+        this.newsMsg = r.ok === false ? (r.message || '失败') : (`写入 ${r.upserted} 条，重大 ${r.important} 条`);
+      } catch (e) {
+        this.newsMsg = String(e);
+      } finally {
+        this.newsBusy = false;
+      }
+    },
+    async runRotation() {
+      this.rotBusy = true;
+      this.rotMsg = '板块强度计算中…';
+      this.rotPreview = [];
+      try {
+        const r = await App.post('/api/research/rotation', {});
+        this.rotPreview = r.preview || [];
+        this.rotMsg = r.ok === false ? (r.message || '失败') : (`${r.asof} 行业 ${r.hits} 个`);
+      } catch (e) {
+        this.rotMsg = String(e);
+      } finally {
+        this.rotBusy = false;
+      }
+    },
+    async runDragon() {
+      this.rotBusy = true;
+      this.rotMsg = '龙头截面扫描中…';
+      this.rotPreview = [];
+      try {
+        const r = await App.post('/api/research/dragon', {});
+        this.rotPreview = r.preview || [];
+        this.rotMsg = r.ok === false ? (r.message || '失败') : (`${r.asof} 命中 ${r.hits} 只`);
+      } catch (e) {
+        this.rotMsg = String(e);
+      } finally {
+        this.rotBusy = false;
+      }
+    },
+    async runWorkflow() {
+      this.wfBusy = true;
+      this.wfMsg = '风控审批中…';
+      try {
+        const r = await App.post('/api/workflow/run', {
+          ts_code: this.wfCode.trim(),
+          side: this.wfSide,
+          amount: this.wfAmount || null,
+        });
+        this.wfMsg = r.ok === false ? (r.message || '失败')
+          : (`风控 ${App.krisDecisionText(r.kris_decision)}，建议单 ${r.suggestion_file}（${App.suggestionStatusText(r.status)}）`);
+      } catch (e) {
+        this.wfMsg = String(e);
+      } finally {
+        this.wfBusy = false;
+      }
+    },
+    async runFiveStep() {
+      this.fiveBusy = true;
+      this.fiveMsg = '五步法链式分析中…';
+      this.fivePreview = [];
+      try {
+        const r = await App.post('/api/research/five-step', { stock_name: this.fiveName.trim() });
+        if (r.ok === false) {
+          this.fiveMsg = r.message || (r.hint || '失败');
+        } else {
+          this.fivePreview = r.preview || [];
+          this.fiveMsg = `完成 ${r.steps_completed} 步，文件 ${r.output_file || ''}`;
+        }
+      } catch (e) {
+        this.fiveMsg = String(e);
+      } finally {
+        this.fiveBusy = false;
+      }
+    },
+    async runBrinson() {
+      this.brinsonBusy = true;
+      this.brinsonMsg = '归因计算中…';
+      this.brinson = {};
+      try {
+        const r = await App.post('/api/review/brinson', {});
+        this.brinson = r;
+        this.brinsonMsg = r.ok === false ? (r.message || '失败') : '';
+      } catch (e) {
+        this.brinsonMsg = String(e);
+      } finally {
+        this.brinsonBusy = false;
+      }
+    },
+    async runWF() {
+      this.wf2Busy = true;
+      this.wf2Msg = '滚动窗口中…';
+      this.wf2 = {};
+      try {
+        const r = await App.post('/api/review/walk-forward', {
+          ts_code: this.wfCode2.trim() || null,
+          strategy: this.wfStrategy,
+        });
+        this.wf2 = r;
+        this.wf2Msg = r.ok === false ? (r.message || '失败') : (r.summary || '');
+      } catch (e) {
+        this.wf2Msg = String(e);
+      } finally {
+        this.wf2Busy = false;
+      }
+    },
+    async runLife() {
+      this.lifeBusy = true;
+      this.lifeMsg = '评估中…';
+      this.life = {};
+      try {
+        const r = await App.post('/api/review/lifecycle', {});
+        this.life = r;
+        const n = (r.migrations || []).length;
+        this.lifeMsg = r.ok === false ? (r.message || '失败')
+          : (n ? `本轮 ${n} 条迁移提醒` : '无迁移；已刷新 KPI');
+      } catch (e) {
+        this.lifeMsg = String(e);
+      } finally {
+        this.lifeBusy = false;
+      }
+    },
+    async runMicro() {
+      this.microBusy = true;
+      this.microMsg = '模拟 tick 训练中…';
+      this.micro = {};
+      try {
+        const r = await App.post('/api/research/microstructure', {});
+        this.micro = r;
+        this.microMsg = r.ok === false ? (r.message || '失败') : '完成（模拟数据）';
+      } catch (e) {
+        this.microMsg = String(e);
+      } finally {
+        this.microBusy = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

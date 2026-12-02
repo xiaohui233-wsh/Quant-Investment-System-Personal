@@ -1,0 +1,230 @@
+{% extends "base.html" %}
+{% block title %}系统状态 -- Xiaohui Trade{% endblock %}
+{% block content %}
+<div x-data="systemApp()" x-init="initPage()">
+  <div class="page-head">
+    <h1>系统</h1>
+    <p>健康检查与行情日更。名单 = 持仓 + 观察。</p>
+  </div>
+  <div class="page-stack">
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title">健康检查</span>
+      <button class="btn btn-primary btn-sm" type="button" @click="check()" :disabled="checking">
+        <span x-text="checking ? '检查中...' : '重新检查'"></span>
+      </button>
+    </div>
+    <template x-if="health.length === 0">
+      <p class="text-sm text-gray-500">点击按钮运行检查。</p>
+    </template>
+    <table class="app-table" x-show="health.length > 0">
+      <thead><tr><th>项</th><th>值</th><th>状态</th></tr></thead>
+      <tbody>
+        <template x-for="r in health" :key="r.item">
+          <tr>
+            <td x-text="r.item"></td>
+            <td class="text-xs text-gray-600" x-text="r.value"></td>
+            <td><span class="badge"
+              :class="r.status === 'OK' ? 'badge-success' : (r.status === 'WARN' ? 'badge-warning' : 'badge-danger')"
+              x-text="App.healthStatusText(r.status)"></span></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card card-accent">
+    <h2 class="card-title">日常备数（推荐）</h2>
+    <p class="help" style="margin-bottom:12px;">
+      收盘后点一次<strong>全量更新本账户数据</strong>：账本持仓、观察列表，并顺带更新顶栏指数和现货黄金日线（增量、较快）。
+    </p>
+    <template x-if="targetSummary">
+      <p class="help" style="margin-bottom:8px;" x-text="targetSummary"></p>
+    </template>
+    <p class="help" style="margin-bottom:10px;color:#b45309;" x-show="!accountCodes.length && !targetsLoading">
+      无股票/ETF 持仓时仍会更新现货黄金。要刷新股票请先在<a href="/live">实盘</a>登记成交，或加入观察。
+    </p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button class="btn btn-primary" type="button" @click="runAccountJob()" :disabled="updating">
+        <span x-text="updating ? '更新中，请稍候…' : '全量更新本账户数据'"></span>
+      </button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="loadTargets()" :disabled="targetsLoading">
+        刷新列表
+      </button>
+    </div>
+    <div class="run-summary job-log" x-show="jobLines.length" style="margin-top:12px;">
+      <template x-for="(line, i) in jobLines" :key="i">
+        <p class="summary-ok" x-text="line"></p>
+      </template>
+    </div>
+    <p class="text-sm" style="margin-top:12px;" x-show="updateMsg && !isHs300Mode(updateMode)" x-text="updateMsg"></p>
+  </div>
+
+  <div class="card card-accent">
+    <h2 class="card-title">选股数据 · 沪深300 池</h2>
+    <p class="help" style="margin-bottom:10px;">
+      供<strong>基本面筛选</strong>、过关池形态雷达使用：只更新<strong>本地库里已有的</strong>
+      <span x-text="hs300.index_name || '沪深300'"></span> 成分。行情是日线/复权/估值；财务指标是利润表 + 现金流，选股前再点。两按钮不要连着狂点。
+    </p>
+    <p class="help" style="margin-bottom:10px;" x-show="hs300Loading">正在清点本地沪深300 成分，请稍候…</p>
+    <p class="help" style="margin-bottom:10px;color:#b45309;" x-show="hs300Err && !hs300Loading" x-text="hs300Err"></p>
+    <p class="help" style="margin-bottom:10px;" x-show="!hs300Loading && hs300.local_count">
+      本次约更新 <strong x-text="hs300.local_count"></strong> 只
+      <template x-if="hs300.pool_count && hs300.pool_count !== hs300.local_count">
+        <span>（指数历史并集共 <span x-text="hs300.pool_count"></span> 只，其余需另行全量日更）</span>
+      </template>
+    </p>
+    <p class="help" style="margin-bottom:10px;" x-show="!hs300Loading && !hs300.local_count && !hs300Err">
+      本地尚无沪深300 成分行情，请先完成首次全量日更。
+    </p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button class="btn btn-primary btn-sm" type="button" @click="runUpdate('hs300_bars')"
+              :disabled="updating || hs300Loading || !hs300.local_count">
+        <span x-text="updating && updateMode === 'hs300_bars' ? '沪深300 行情更新中…' : '更新沪深300 行情'"></span>
+      </button>
+      <button class="btn btn-primary btn-sm" type="button" @click="runUpdate('hs300_fina')"
+              :disabled="updating || hs300Loading || !hs300.local_count">
+        <span x-text="updating && updateMode === 'hs300_fina' ? '沪深300 财务更新中…' : '更新沪深300 财务指标'"></span>
+      </button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="loadHs300()" :disabled="hs300Loading">
+        <span x-text="hs300Loading ? '清点中…' : '刷新数量'"></span>
+      </button>
+    </div>
+    <p class="text-sm" style="margin-top:12px;" x-show="updateMsg && isHs300Mode(updateMode)" x-text="updateMsg"></p>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">柜台试算（只读）</h2>
+    <p class="help">对照最新建议单生成拟下单预览；不向交易所发单。</p>
+    <button class="btn btn-secondary btn-sm" type="button" @click="runQmtDry()" :disabled="qmtBusy">
+      <span x-text="qmtBusy ? '执行中…' : '运行试算'"></span>
+    </button>
+    <pre class="help text-xs" style="margin-top:12px;white-space:pre-wrap;" x-show="qmtLines" x-text="qmtLines"></pre>
+  </div>
+  </div>
+</div>
+<script>
+function systemApp() {
+  return {
+    health: [],
+    checking: false,
+    updating: false,
+    updateMode: '',
+    updateMsg: '',
+    jobLines: [],
+    hs300: { index_name: '沪深300', pool_count: 0, local_count: 0 },
+    hs300Loading: false,
+    hs300Err: '',
+    accountCodes: [],
+    targetSummary: '',
+    targetsLoading: false,
+    qmtBusy: false,
+    qmtLines: '',
+    async initPage() {
+      await Promise.all([this.check(), this.loadTargets(), this.loadHs300()]);
+    },
+    async loadHs300() {
+      this.hs300Loading = true;
+      this.hs300Err = '';
+      try {
+        const d = await App.get('/api/data/update/hs300-preview', { timeoutMs: 120000 });
+        this.hs300 = {
+          index_name: d.index_name || '沪深300',
+          pool_count: d.pool_count || 0,
+          local_count: d.local_count || 0,
+        };
+      } catch (e) {
+        this.hs300 = { index_name: '沪深300', pool_count: 0, local_count: 0 };
+        this.hs300Err = String(e);
+      } finally {
+        this.hs300Loading = false;
+      }
+    },
+    async loadTargets() {
+      this.targetsLoading = true;
+      try {
+        const d = await App.get('/api/data/update/targets');
+        this.accountCodes = d.codes || [];
+        const parts = [];
+        if ((d.holdings || []).length) parts.push('持仓 ' + d.holdings.join('、'));
+        if ((d.watch || []).length) parts.push('观察 ' + d.watch.join('、'));
+        this.targetSummary = parts.length
+          ? '共 ' + this.accountCodes.length + ' 只：' + parts.join('；')
+          : '';
+      } catch (e) {
+        this.accountCodes = [];
+        this.updateMsg = '无法读取持仓/观察列表：' + String(e);
+      } finally {
+        this.targetsLoading = false;
+      }
+    },
+    async check() {
+      this.checking = true;
+      try {
+        this.health = await App.get('/api/health');
+      } catch (e) {
+        this.health = [{ item: '请求失败', value: String(e), status: 'ERROR' }];
+      } finally {
+        this.checking = false;
+      }
+    },
+    async runQmtDry() {
+      this.qmtBusy = true;
+      this.qmtLines = '';
+      try {
+        const r = await App.post('/api/exec/qmt-dryrun', {});
+        this.qmtLines = (r.dry_run_lines || []).join('\n') + '\n' + (r.xtquant_message || '');
+      } catch (e) {
+        this.qmtLines = String(e);
+      } finally {
+        this.qmtBusy = false;
+      }
+    },
+    isHs300Mode(mode) {
+      return mode === 'hs300_bars' || mode === 'hs300_fina';
+    },
+    async runAccountJob() {
+      this.updating = true;
+      this.updateMode = 'account';
+      this.updateMsg = '';
+      this.jobLines = ['已提交：更新本账户行情…'];
+      const r = await App.startJob('/api/jobs/live', { update: true }, (snap) => {
+        if (snap.log && snap.log.length) this.jobLines = snap.log;
+      });
+      if (r.ok) {
+        this.updateMsg = '本账户数据已更新。';
+        await this.check();
+        await this.loadTargets();
+      } else {
+        this.updateMsg = r.message || '更新失败';
+        if (r.snapshot && r.snapshot.log) this.jobLines = r.snapshot.log;
+      }
+      this.updating = false;
+    },
+    async runUpdate(mode) {
+      this.updating = true;
+      this.updateMode = mode;
+      this.jobLines = [];
+      if (mode === 'hs300_bars') {
+        this.updateMsg = '正在更新沪深300 行情，请耐心等待…';
+      } else if (mode === 'hs300_fina') {
+        this.updateMsg = '正在更新沪深300 财务指标，请耐心等待…';
+      } else {
+        this.updateMsg = '执行中，请勿关闭页面…';
+      }
+      const timeoutMs = this.isHs300Mode(mode) ? 3600000 : 600000;
+      try {
+        const r = await App.post('/api/data/update', { mode }, { timeoutMs });
+        this.updateMsg = r.message || '完成';
+        await this.check();
+        if (this.isHs300Mode(mode)) await this.loadHs300();
+      } catch (e) {
+        this.updateMsg = String(e);
+      } finally {
+        this.updating = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

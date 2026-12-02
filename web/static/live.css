@@ -1,0 +1,184 @@
+﻿/* 实盘页局部样式：全部挂在 .live-page，避免覆盖 shell 全局按钮/卡片 */
+
+.live-page .card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--gray-100, #f3f4f6);
+}
+.live-page .card-title { margin: 0; }
+.live-page .card-subtitle {
+  font-weight: 400;
+  color: var(--gray-400, #9ca3af);
+  margin-left: 8px;
+  font-size: 12px;
+}
+.live-page .live-gen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.live-page .live-gen-opt {
+  font-size: 12px;
+  color: var(--gray-500, #6b7280);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.live-page .banner-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.live-page .live-brief {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 20px 28px;
+  align-items: start;
+}
+.live-page .live-brief-label {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gray-500, #6b7280);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.live-page .sig-list,
+.live-page .rem-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.live-page .sig-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-bottom: 1px solid #f3f4f6;
+}
+.live-page .sig-item:last-child { border-bottom: none; }
+.live-page .sig-side {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  min-width: 52px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+}
+/* 三态上色：买入/加仓用红（跟涨色），卖出/减仓用绿，不动用靛蓝——不碰涨跌色，避免误读 */
+.live-page .sig-buy { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+.live-page .sig-sell { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
+.live-page .sig-hold { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+.live-page .sig-body { min-width: 0; }
+.live-page .sig-head,
+.live-page .rem-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gray-900, #111827);
+}
+.live-page .sig-meta,
+.live-page .sig-text {
+  font-size: 12px;
+  color: var(--gray-500, #6b7280);
+  margin-top: 2px;
+}
+/* 结论后面的依据是这页的重点，比份数/价格那行要重 */
+.live-page .sig-text {
+  font-size: 13px;
+  color: var(--gray-700, #374151);
+  line-height: 1.6;
+  margin-top: 4px;
+}
+.live-page .sig-empty {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--gray-400, #9ca3af);
+}
+.live-page .rem-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 4px 24px;
+}
+.live-page .rem-group { margin-bottom: 8px; }
+.live-page .rem-list ul { margin-top: 6px; }
+.live-page .rem-list li {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--gray-700, #374151);
+  padding: 7px 10px;
+  background: #f9fafb;
+  border-radius: 6px;
+  margin-bottom: 6px;
+}
+.live-page .watch-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.live-page .watch-add .form-input { width: 200px; flex: 0 0 200px; max-width: 100%; }
+.live-page .watch-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+}
+.live-page .watch-actions a:not(.btn) {
+  font-size: 12px;
+  color: var(--primary, #3f4a3c);
+}
+.live-page .col-code { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-page .book-form-rows { margin-bottom: 8px; }
+.live-page .book-form-row { display: grid; gap: 12px 16px; margin-bottom: 12px; }
+.live-page .book-form-row:last-child { margin-bottom: 0; }
+.live-page .book-form-row-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.live-page .book-form-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.live-page .book-form-row label {
+  display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #444; min-width: 0;
+}
+.live-page .field-label { font-weight: 600; color: #333; line-height: 1.2; font-size: 12px; }
+.live-page .book-form-row .form-input,
+.live-page .book-form-row .form-select {
+  width: 100%; min-width: 0; max-width: 100%;
+}
+.live-page .table-wrap { overflow-x: auto; margin-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.live-page table.data-compact { min-width: 560px; }
+.live-page .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.live-page .btn-row .btn { margin: 0; }
+.live-page .book-signal-form { margin-top: 20px; padding-top: 16px; border-top: 1px solid #f3f4f6; }
+.live-page .book-signal-form .form-input { width: 6rem; }
+.live-page .run-summary { margin-bottom: 16px; }
+.live-page .run-summary p { margin: 0 0 8px; padding: 10px 12px; border-radius: 6px; font-size: 14px; line-height: 1.45; }
+.live-page .run-summary .summary-ok { background: #d4edda; border: 1px solid #c3e6cb; color: #155724; }
+.live-page .run-summary .summary-warn { background: #fff3cd; border: 1px solid #ffc107; color: #664d03; }
+.live-page .run-summary .summary-err { background: #f8d7da; border: 1px solid #f5c2c7; color: #842029; }
+/* 后台日更的进度区：行数不固定，限高滚动，避免把下面的信号清单顶走 */
+.live-page .run-summary.job-log { max-height: 11rem; overflow-y: auto; margin-bottom: 12px; }
+@media (max-width: 1100px) {
+  .live-page .live-brief { grid-template-columns: 1fr; }
+}
+@media (max-width: 960px) {
+  .live-page .book-form-row-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .live-page .book-form-row-4,
+  .live-page .book-form-row-2 { grid-template-columns: 1fr; }
+  .live-page .watch-add .form-input { width: 100%; }
+}

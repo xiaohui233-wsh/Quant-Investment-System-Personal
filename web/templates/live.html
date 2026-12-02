@@ -1,0 +1,350 @@
+{% extends "base.html" %}
+{% block title %}实盘监控 -- Xiaohui Trade{% endblock %}
+{% block head_extra %}
+<link rel="stylesheet" href="/static/live.css?v=ux14">
+{% endblock %}
+{% block content %}
+{% set holding_rows = state.positions | selectattr('shares', 'gt', 0) | list %}
+<div class="live-page" x-data="liveUpdate()">
+<div class="page-head-row">
+  <div class="page-head">
+    <h1>实盘</h1>
+    <p>
+      {% if holding_rows %}持仓 {{ holding_rows|length }} 只{% else %}账本空仓{% endif %}
+      {% if state.quotes_asof %} · 截至 {{ state.quotes_asof }}{% endif %}
+      · 观察 {{ (state.watch_rows or [])|length }} 只
+    </p>
+  </div>
+  <div class="toolbar-row">
+    <button type="button" class="btn btn-primary btn-sm" :disabled="running" @click="run()"
+            x-text="running ? '正在更新…' : '更新行情'"></button>
+  </div>
+</div>
+<p class="banner-err" x-show="errMsg" x-text="errMsg"></p>
+<div class="run-summary job-log" id="job-log" x-show="lines.length">
+  <template x-for="(line, i) in lines" :key="i">
+    <p :class="lineClass(line)" x-text="line"></p>
+  </template>
+</div>
+{% if not state.data_ready %}
+<div class="banner-warn">
+  行情未达截止日（需要截至 {{ state.required_asof }}，本地最旧 {{ state.local_min or '无' }}；
+  当日 15:00 前仅需上一开市日收盘）。
+  未齐标的：{{ state.stale_codes | join(', ') if state.stale_codes else '无' }}。
+  请先到<a href="/system">系统</a>更新；收盘后数据源仍滞后时再勾选「允许旧数据」。
+</div>
+{% endif %}
+{% for msg in state.messages %}
+<div class="banner-err">{{ msg }}</div>
+{% endfor %}
+<div x-data="liveExtra()" x-init="init()">
+  <template x-if="consistency && !consistency.ok && consistency.issues?.length">
+    <div class="banner-warn">
+      <strong>一致性检查</strong>
+      <ul class="banner-list">
+        <template x-for="(line, i) in consistency.issues" :key="i">
+          <li x-text="line"></li>
+        </template>
+      </ul>
+    </div>
+  </template>
+</div>
+{% if book_flash %}
+{% for msg in book_flash.ok %}
+<div class="banner-ok">{{ msg }}</div>
+{% endfor %}
+{% for msg in book_flash.err %}
+<div class="banner-err">{{ msg }}</div>
+{% endfor %}
+{% endif %}
+{% if result and result.summary_lines %}
+<div class="run-summary">
+  {% for line in result.summary_lines %}
+  <p class="{% if line.startswith('[警告]') or line.startswith('未生成') %}summary-warn{% elif line.startswith('[跳过]') or line.startswith('入账参数') %}summary-err{% else %}summary-ok{% endif %}">{{ line }}</p>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="page-stack">
+{% if holding_rows %}
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">持仓</span>
+  </div>
+  <div class="table-wrap">
+  <table class="app-table data-compact">
+    <thead>
+      <tr>
+        <th>代码</th>
+        <th>类型</th>
+        <th>名称</th>
+        <th class="text-right">份数</th>
+        <th class="text-right">成本价</th>
+        <th class="text-right">现价</th>
+        <th class="text-right">浮动盈亏</th>
+        <th class="text-right">盈亏%</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for p in holding_rows %}
+      <tr>
+        <td class="col-code">{{ p.ts_code }}</td>
+        <td>{% if p.is_stock|default(false) %}股票{% else %}ETF{% endif %}</td>
+        <td>{{ p.name }}</td>
+        <td class="text-right">{{ p.shares }}</td>
+        <td class="text-right">{% if p.shares > 0 %}{{ '%.4f'|format(p.cost_price) }}{% else %}—{% endif %}</td>
+        <td class="text-right">{% if p.last_price is not none %}{{ '%.3f'|format(p.last_price) }}{% else %}—{% endif %}</td>
+        <td class="text-right {% if p.float_pnl is not none %}{% if p.float_pnl >= 0 %}pos{% else %}neg{% endif %}{% endif %}">
+          {% if p.float_pnl is not none %}{{ '{:+,.0f}'.format(p.float_pnl) }}{% else %}—{% endif %}
+        </td>
+        <td class="text-right {% if p.float_pnl_pct is not none %}{% if p.float_pnl_pct >= 0 %}pos{% else %}neg{% endif %}{% endif %}">
+          {% if p.float_pnl_pct is not none %}{{ '{:+.2f}%'.format(p.float_pnl_pct) }}{% else %}—{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+
+<script type="application/json" id="live-watch">{{ (state.watch_rows or []) | tojson }}</script>
+<div class="card" x-data="watchlistPane()" x-init="load()">
+  <div class="card-header">
+    <span class="card-title">观察列表 <span class="card-subtitle" x-text="'共 ' + items.length + ' 只'"></span></span>
+    <button type="button" class="btn btn-secondary btn-sm" @click="clearBulk()" x-show="bulkCount"
+            :disabled="clearing">清掉短名单批量</button>
+  </div>
+  <div class="watch-add">
+    <input type="text" class="form-input" x-model="form.code" list="watch-code-datalist"
+           placeholder="代码" autocomplete="off">
+    <datalist id="watch-code-datalist">
+      <template x-for="c in codePicks" :key="c.ts_code">
+        <option :value="c.ts_code" :label="App.codePickLabel(c)"></option>
+      </template>
+    </datalist>
+    <input type="text" class="form-input" x-model="form.note" placeholder="备注（可选）" autocomplete="off">
+    <button type="button" class="btn btn-primary btn-sm" @click="add()">加观察</button>
+  </div>
+  <p class="banner-err" x-show="err" x-text="err"></p>
+  <div class="table-wrap" x-show="items.length">
+    <table class="app-table data-compact">
+      <thead>
+        <tr>
+          <th>代码</th>
+          <th>类型</th>
+          <th>名称</th>
+          <th class="text-right">现价</th>
+          <th class="text-right">日涨跌</th>
+          <th>备注</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-for="w in items" :key="w.ts_code">
+          <tr>
+            <td class="col-code" x-text="w.ts_code"></td>
+            <td x-text="w.kind || '—'"></td>
+            <td x-text="w.name || '—'"></td>
+            <td class="text-right" x-text="fmtPx(w.last_price)"></td>
+            <td class="text-right" :class="pctClass(w.pct_1d)" x-text="fmtPct(w.pct_1d)"></td>
+            <td x-text="w.note || '—'"></td>
+            <td class="watch-actions">
+              <a class="btn btn-primary btn-sm" :href="'/plans?code='+encodeURIComponent(w.ts_code)">计划</a>
+              <button type="button" class="btn btn-secondary btn-sm" @click="removeItem(w.ts_code)">移除</button>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+  <p class="sig-empty" x-show="!items.length">还没有观察标的。</p>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">登记成交</span>
+  </div>
+  <form method="post" action="/book" class="manual-book-form">
+    <div class="book-form-rows">
+      <div class="book-form-row book-form-row-4">
+        <label>
+          <span class="field-label">成交日期</span>
+          <span class="date-iso">
+            <input type="text" class="form-input" name="fill_date" required value="{{ state.default_fill_date }}"
+                   placeholder="2019-01-01" autocomplete="off">
+            <input type="date" tabindex="-1" value="{{ state.default_fill_date }}"
+                   oninput="this.previousElementSibling.value = this.value">
+          </span>
+        </label>
+        <label>
+          <span class="field-label">代码</span>
+          <input type="text" class="form-input" name="ts_code" list="live-codes" required
+                 placeholder="代码" autocomplete="off">
+          <datalist id="live-codes">
+            {% for p in state.portfolios %}
+            <option value="{{ p.ts_code }}">{{ p.name }}</option>
+            {% endfor %}
+          </datalist>
+        </label>
+        <label>
+          <span class="field-label">方向</span>
+          <select class="form-select" name="side" required>
+            <option value="buy">买入</option>
+            <option value="sell">卖出</option>
+          </select>
+        </label>
+        <label>
+          <span class="field-label">成交价</span>
+          <input type="text" class="form-input" name="price" inputmode="decimal" required placeholder="成交价" autocomplete="off">
+        </label>
+      </div>
+      <div class="book-form-row book-form-row-2">
+        <label>
+          <span class="field-label">份数</span>
+          <input type="text" class="form-input" name="shares" inputmode="numeric" required placeholder="份数" autocomplete="off">
+        </label>
+        <label>
+          <span class="field-label">备注</span>
+          <input type="text" class="form-input" name="note" placeholder="备注" autocomplete="off">
+        </label>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">写入账本</button>
+    </div>
+  </form>
+
+</div>
+</div>
+</div>
+<script>
+function liveUpdate() {
+  return {
+    running: false,
+    lines: [],
+    errMsg: '',
+    lineClass(line) {
+      const s = String(line || '');
+      if (s.startsWith('[错误]') || s.startsWith('[跳过]')) return 'summary-err';
+      if (s.startsWith('[警告]')) return 'summary-warn';
+      return 'summary-ok';
+    },
+    async run() {
+      if (this.running) return;
+      this.running = true;
+      this.errMsg = '';
+      this.lines = ['已提交：更新本账户行情…'];
+      const r = await App.startJob('/api/jobs/live', { update: true }, (snap) => {
+        if (snap.log && snap.log.length) this.lines = snap.log;
+      });
+      if (r.ok) {
+        window.location.reload();
+        return;
+      }
+      this.errMsg = r.message || '任务没跑成功';
+      if (r.snapshot && r.snapshot.log && r.snapshot.log.length) this.lines = r.snapshot.log;
+      this.running = false;
+    },
+  };
+}
+function liveExtra() {
+  return {
+    consistency: null,
+    async init() {
+      try {
+        this.consistency = await App.get('/api/live/consistency');
+      } catch (e) { /* 忽略 */ }
+    },
+  };
+}
+function watchlistPane() {
+  return {
+    items: [],
+    codePicks: [],
+    form: { code: '', note: '' },
+    clearing: false,
+    err: '',
+    get bulkCount() {
+      return this.items.filter((w) => (w.note || '') === '选股短名单').length;
+    },
+    fmtPx(v) {
+      if (v == null || v === '') return '—';
+      return Number(v).toFixed(3);
+    },
+    fmtPct(v) {
+      if (v == null || v === '') return '—';
+      const n = Number(v);
+      return (n >= 0 ? '+' : '') + n.toFixed(2) + '%';
+    },
+    pctClass(v) {
+      if (v == null || v === '') return '';
+      return Number(v) >= 0 ? 'pos' : 'neg';
+    },
+    fillLiveCodes(picks) {
+      const list = document.getElementById('live-codes');
+      if (!list) return;
+      const seen = new Set(
+        [...list.querySelectorAll('option')].map((o) => (o.value || '').toUpperCase())
+      );
+      for (const c of picks || []) {
+        const ts = (c.ts_code || '').toUpperCase();
+        if (!ts || seen.has(ts)) continue;
+        seen.add(ts);
+        const opt = document.createElement('option');
+        opt.value = ts;
+        opt.label = App.codePickLabel(c);
+        list.appendChild(opt);
+      }
+    },
+    async load() {
+      const el = document.getElementById('live-watch');
+      if (el && el.textContent.trim()) {
+        try { this.items = JSON.parse(el.textContent); } catch (e) { this.items = []; }
+      }
+      try {
+        const picks = await App.loadCodePicks();
+        this.codePicks = picks.items || [];
+        this.fillLiveCodes(this.codePicks);
+      } catch (e) {
+        this.codePicks = [];
+      }
+    },
+    async refreshItems() {
+      const d = await App.get('/api/watchlist');
+      this.items = d.items || [];
+    },
+    async add() {
+      this.err = '';
+      const d = await App.post('/api/watchlist', { ts_code: this.form.code, note: this.form.note });
+      if (d && d.ok === false) {
+        this.err = d.message || '加入失败';
+        return;
+      }
+      this.form.code = '';
+      this.form.note = '';
+      await this.refreshItems();
+    },
+    async removeItem(code) {
+      if (!code) return;
+      this.err = '';
+      const d = await App.post('/api/watchlist/remove', { ts_code: code });
+      if (d && d.ok === false) {
+        this.err = d.message || '移出失败';
+        return;
+      }
+      this.items = this.items.filter((w) => w.ts_code !== code);
+    },
+    async clearBulk() {
+      this.clearing = true;
+      try {
+        await App.post('/api/watchlist/clear-note', { note: '选股短名单' });
+        await this.refreshItems();
+      } finally {
+        this.clearing = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

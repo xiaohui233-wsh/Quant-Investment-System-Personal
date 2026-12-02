@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Xiaohui Trade{% endblock %}</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5.2.5/400.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5.2.5/500.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5.2.5/600.css">
+    <link rel="stylesheet" href="/static/css/main.css?v=ux42">
+    <script defer src="/static/js/strategy_labels.js"></script>
+    <script defer src="/static/js/main.js?v=ux14"></script>
+    <script defer src="/static/js/shell.js?v=ux3"></script>
+    <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
+    {% block plotly %}{% endblock %}
+    <style>[x-cloak] { display: none !important; }</style>
+    {% block head_extra %}{% endblock %}
+</head>
+<body class="app-body {% block body_class %}{% endblock %}" x-data="shellApp()" x-init="initShell()">
+<div class="app-shell">
+  <aside class="app-sidebar">
+    <a href="/morning" class="sidebar-brand" title="Xiaohui Trade">
+      <span class="sb-brand-name">Xiaohui</span>
+      <span class="sb-brand-sub">Trade</span>
+    </a>
+    <nav class="sidebar-nav" aria-label="日常">
+      <a href="/morning" class="sidebar-btn {% if active=='morning' %}active-step{% endif %}">晨会</a>
+      <a href="/chat" class="sidebar-btn {% if active=='chat' %}active-step{% endif %}">对话</a>
+      <a href="/discover" class="sidebar-btn {% if active=='discover' %}active-step{% endif %}">选股</a>
+      <a href="/live" class="sidebar-btn {% if active=='live' %}active-step{% endif %}">实盘</a>
+      <button type="button" class="sidebar-btn sidebar-btn-more" title="更多功能 (Ctrl+K)"
+              :class="launchpadOpen && 'is-open'" @click="toggleLaunchpad()">更多</button>
+    </nav>
+    <a href="/system" class="sidebar-btn sidebar-btn-bottom {% if active=='system' %}active-step{% endif %}">系统</a>
+  </aside>
+
+  <div class="app-workspace">
+    <header class="app-topbar">
+      <div class="topbar-row">
+        <div class="index-strip-wrap">
+          <div class="index-strip" x-show="indices.length && !indexLoading">
+            <template x-for="it in indices" :key="it.ts_code">
+              <span class="index-item" x-show="it.status === 'OK'">
+                <span class="idx-name" x-text="it.label"></span>
+                <span class="idx-pct" :class="pctClass(it.pct_chg)" x-text="fmtPct(it.pct_chg)"></span>
+              </span>
+            </template>
+            <span class="index-meta" x-show="indexAsof">
+              截至 <span x-text="indexAsof"></span>
+            </span>
+          </div>
+          <p class="index-skel" x-show="indexLoading">指数加载中…</p>
+          <div class="index-err-row" x-show="indexErr && !indexLoading">
+            <p class="index-err" x-text="indexErr"></p>
+            <button type="button" class="btn btn-secondary btn-sm" @click="initShell()" :disabled="indexLoading">重试</button>
+          </div>
+        </div>
+      </div>
+      <nav class="workspace-tabs" aria-label="日常">
+        <a href="/morning" class="ws-tab {% if active=='morning' %}active{% endif %}">晨会</a>
+        <a href="/chat" class="ws-tab {% if active=='chat' %}active{% endif %}">对话</a>
+        <a href="/discover" class="ws-tab {% if active=='discover' %}active{% endif %}">选股</a>
+        <a href="/live" class="ws-tab {% if active=='live' %}active{% endif %}">实盘</a>
+        <button type="button" class="ws-tab ws-tab-more" @click="toggleLaunchpad()">更多</button>
+      </nav>
+    </header>
+
+    <main class="app-main app-main-shell">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+
+{% include "partials/launchpad.html" %}
+</body>
+</html>

@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+{% block title %}晨会分析 -- Xiaohui Trade{% endblock %}
+{% block content %}
+<div x-data="morningApp()" x-init="load()">
+  <div class="page-head-row">
+    <div class="page-head">
+      <h1>晨会</h1>
+    </div>
+    <div class="toolbar-row">
+      <label class="help" style="display:flex;align-items:center;gap:6px;margin:0;">
+        <input type="checkbox" x-model="refreshIntel">
+        生成前刷新情报
+      </label>
+      <button class="btn btn-primary" type="button" @click="runBrief()" :disabled="busy">
+        <span x-text="busy ? '生成中...' : '生成晨会'"></span>
+      </button>
+    </div>
+  </div>
+  <p class="help" x-show="jobLines.length" style="margin-bottom:12px;">
+    <template x-for="(line, i) in jobLines" :key="i">
+      <span x-text="line" style="display:block;"></span>
+    </template>
+  </p>
+  <template x-if="err">
+    <div class="banner-err" style="margin-bottom:12px;">
+      <p x-text="err"></p>
+      <p class="help" style="margin-top:6px;">可先到 <a href="/system">系统</a> 做账户日更，再回来生成晨会。</p>
+    </div>
+  </template>
+  <template x-if="!err && view">
+    <div class="morning-board">
+      <div class="morning-kpis" x-show="(view.kpis || []).length">
+        <template x-for="(k, i) in view.kpis" :key="k.label + i">
+          <div class="morning-kpi" :class="k.stale && 'is-stale'">
+            <p class="lab" x-text="k.label"></p>
+            <p class="val" x-text="k.value"></p>
+            <p class="sub" :class="chgClass(k.chg)" x-text="k.sub"></p>
+          </div>
+        </template>
+      </div>
+      <p class="help" x-show="view.generated_at" style="margin:0;">
+        生成于 <span x-text="view.generated_at"></span>
+      </p>
+      <section class="morning-points">
+        <h2>今日要点</h2>
+        <p class="morning-empty" x-show="!view.db_ok">行情数据库连接失败</p>
+        <p class="morning-empty" x-show="view.db_ok && !(view.points || []).length">今日无额外要点，利率与宏观见下方快照。</p>
+        <ol x-show="(view.points || []).length">
+          <template x-for="(p, i) in (view.points || [])" :key="i">
+            <li x-text="p.text"></li>
+          </template>
+        </ol>
+      </section>
+      <p class="morning-extras" x-show="(view.extras || []).length" x-text="(view.extras || []).join('  ·  ')"></p>
+      <div class="morning-policy-grids" x-show="(view.policy_grids || []).length">
+        <template x-for="g in view.policy_grids" :key="g.id">
+          <section class="morning-card morning-policy-cell">
+            <h2 x-text="g.label"></h2>
+            <p class="morning-empty" x-show="!(g.items || []).length">近窗口无命中官方稿</p>
+            <template x-for="p in (g.items || [])" :key="p.url || p.title">
+              <article class="morning-policy">
+                <p class="meta" x-text="[p.item_date, p.site].filter(Boolean).join(' · ')"></p>
+                <a x-show="p.url" :href="p.url" target="_blank" rel="noopener" x-text="p.title"></a>
+                <strong x-show="!p.url" x-text="p.title"></strong>
+                <p x-show="p.summary" x-text="p.summary"></p>
+              </article>
+            </template>
+          </section>
+        </template>
+      </div>
+      <section>
+        <h2 class="morning-band-title">顶底辅助</h2>
+        <p class="morning-hint">近七日公告看市场松紧，不是盯某一只，也不改仓。</p>
+        <div class="morning-tape"
+             :class="{ 'no-national': !((((view.tape || {}).national || {}).items || []).length) }">
+          <section class="morning-card">
+            <p class="lab">国家队</p>
+            <p class="why">汇金 / 证金 / 社保有没有进出。无公告不等于没交易，只是这周没披露。</p>
+            <p class="val" :class="tapeSide(view.tape && view.tape.national)"
+               x-text="(view.tape && view.tape.national && view.tape.national.line) || '—'"></p>
+            <table class="morning-table" x-show="(((view.tape || {}).national || {}).items || []).length">
+              <colgroup>
+                <col class="col-date"><col class="col-code"><col class="col-holder"><col class="col-qty">
+              </colgroup>
+              <thead>
+                <tr><th>日期</th><th>标的</th><th>股东</th><th>方向</th></tr>
+              </thead>
+              <tbody>
+                <template x-for="h in (((view.tape || {}).national || {}).items || [])" :key="'n'+h.ts_code+h.holder_name+h.ann_date">
+                  <tr>
+                    <td class="col-date" x-text="h.ann_date"></td>
+                    <td class="col-code" :title="h.stock_name" x-text="h.stock_name"></td>
+                    <td class="col-holder" :title="h.holder_name" x-text="h.holder_name"></td>
+                    <td class="col-qty" :class="h.side === '增持' ? 'morning-side-in' : 'morning-side-out'"
+                        x-text="h.side + (h.vol_txt || '')"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </section>
+          <section class="morning-card">
+            <p class="lab">上市公司回购与增发</p>
+            <p class="why">回购是公司掏现金缩供给；增发是发新股融资、扩大供给。对照看公司对股价和资本的态度。</p>
+            <p class="sublab">回购</p>
+            <p class="val" x-text="(view.tape && view.tape.repurchase && view.tape.repurchase.line) || '—'"></p>
+            <table class="morning-table" x-show="(((view.tape || {}).repurchase || {}).items || []).length">
+              <colgroup>
+                <col class="col-date"><col class="col-code"><col class="col-proc"><col class="col-amt">
+              </colgroup>
+              <thead>
+                <tr><th>日期</th><th>标的</th><th>进度</th><th>金额</th></tr>
+              </thead>
+              <tbody>
+                <template x-for="h in (((view.tape || {}).repurchase || {}).items || [])" :key="'r'+h.ts_code+h.ann_date+h.proc">
+                  <tr>
+                    <td class="col-date" x-text="h.ann_date"></td>
+                    <td class="col-code" :title="h.stock_name" x-text="h.stock_name"></td>
+                    <td class="col-proc" x-text="h.proc"></td>
+                    <td class="col-amt" x-text="h.amount_txt"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+            <p class="sublab">增发</p>
+            <p class="val morning-side-out"
+               x-text="(view.tape && view.tape.issue && view.tape.issue.line) || '—'"></p>
+            <table class="morning-table" x-show="(((view.tape || {}).issue || {}).items || []).length">
+              <colgroup>
+                <col class="col-date"><col class="col-code"><col class="col-proc"><col class="col-amt">
+              </colgroup>
+              <thead>
+                <tr><th>日期</th><th>标的</th><th>方式</th><th>募资</th></tr>
+              </thead>
+              <tbody>
+                <template x-for="h in (((view.tape || {}).issue || {}).items || [])" :key="'i'+h.ts_code+h.ann_date+h.proc">
+                  <tr>
+                    <td class="col-date" x-text="h.ann_date"></td>
+                    <td class="col-code" :title="h.stock_name" x-text="h.stock_name"></td>
+                    <td class="col-proc" :title="h.proc" x-text="h.proc"></td>
+                    <td class="col-amt" x-text="h.amount_txt"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </section>
+          <section class="morning-card">
+            <p class="lab">股东增减持</p>
+            <p class="why">非国家队股东买卖。增持偏「认为偏低」；减持是供给，解禁或套现也会减，不全等于看空。</p>
+            <p class="sublab">增持</p>
+            <p class="val morning-side-in"
+               x-text="(view.tape && view.tape.increase && view.tape.increase.line) || '—'"></p>
+            <table class="morning-table" x-show="(((view.tape || {}).increase || {}).items || []).length">
+              <colgroup>
+                <col class="col-date"><col class="col-code"><col class="col-holder"><col class="col-qty">
+              </colgroup>
+              <thead>
+                <tr><th>日期</th><th>标的</th><th>股东</th><th>方向</th></tr>
+              </thead>
+              <tbody>
+                <template x-for="h in (((view.tape || {}).increase || {}).items || [])" :key="'b'+h.ts_code+h.holder_name+h.ann_date">
+                  <tr>
+                    <td class="col-date" x-text="h.ann_date"></td>
+                    <td class="col-code" :title="h.stock_name" x-text="h.stock_name"></td>
+                    <td class="col-holder" :title="h.holder_name" x-text="h.holder_name"></td>
+                    <td class="col-qty morning-side-in"
+                        x-text="h.side + (h.vol_txt || '')"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+            <p class="sublab">减持</p>
+            <p class="val morning-side-out"
+               x-text="(view.tape && view.tape.reduce && view.tape.reduce.line) || '—'"></p>
+            <table class="morning-table" x-show="(((view.tape || {}).reduce || {}).items || []).length">
+              <colgroup>
+                <col class="col-date"><col class="col-code"><col class="col-holder"><col class="col-qty">
+              </colgroup>
+              <thead>
+                <tr><th>日期</th><th>标的</th><th>股东</th><th>方向</th></tr>
+              </thead>
+              <tbody>
+                <template x-for="h in (((view.tape || {}).reduce || {}).items || [])" :key="'s'+h.ts_code+h.holder_name+h.ann_date">
+                  <tr>
+                    <td class="col-date" x-text="h.ann_date"></td>
+                    <td class="col-code" :title="h.stock_name" x-text="h.stock_name"></td>
+                    <td class="col-holder" :title="h.holder_name" x-text="h.holder_name"></td>
+                    <td class="col-qty morning-side-out"
+                        x-text="h.side + (h.vol_txt || '')"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </section>
+        </div>
+      </section>
+      <div class="morning-pair">
+        <section class="morning-card">
+          <h2>日历</h2>
+          <p class="morning-empty" x-show="!(view.calendar || []).length">近七日无利率 / 通胀 / 就业事件。</p>
+          <ul class="morning-cal" x-show="(view.calendar || []).length">
+            <template x-for="(ev, i) in view.calendar" :key="i">
+              <li :class="ev.today ? 'today' : ''">
+                <span class="when" x-text="(ev.today ? '今日 ' : '') + ev.event_date + ' ' + ev.country"></span>
+                <span x-text="ev.title"></span>
+                <span class="note" x-show="ev.note" x-text="'（' + ev.note + '）'"></span>
+              </li>
+            </template>
+          </ul>
+        </section>
+        <template x-if="(view.reminders || []).length || (view.news || []).length">
+          <section class="morning-card">
+            <h2>其它提醒</h2>
+            <ul class="morning-cal" x-show="(view.reminders || []).length">
+              <template x-for="(r, i) in view.reminders" :key="'r'+i">
+                <li>
+                  <span x-text="r.trigger"></span>
+                  <span class="note" x-show="r.body" x-text="' → ' + r.body"></span>
+                </li>
+              </template>
+            </ul>
+            <ul class="morning-cal" x-show="(view.news || []).length" style="margin-top:8px;">
+              <template x-for="(n, i) in view.news" :key="'n'+i">
+                <li>
+                  <span x-text="n.ts_code + ' ' + n.title"></span>
+                  <span class="note" x-show="n.sentiment" x-text="'（' + n.sentiment + '）'"></span>
+                </li>
+              </template>
+            </ul>
+          </section>
+        </template>
+      </div>
+    </div>
+  </template>
+  <p class="text-sm text-gray-500" x-show="busy && !view">加载中...</p>
+  <template x-if="!err && !view && !busy">
+    <p class="text-sm text-gray-500">尚无简报。点击上方「生成晨会」即可。</p>
+  </template>
+</div>
+<script>
+function morningApp() {
+  return {
+    view: null,
+    err: '',
+    busy: true,
+    refreshIntel: true,
+    jobLines: [],
+    chgClass(chg) {
+      if (chg == null || chg === '') return '';
+      const n = Number(chg);
+      if (!Number.isFinite(n) || n === 0) return '';
+      return n > 0 ? 'pos' : 'neg';
+    },
+    tapeSide(pack) {
+      if (!pack) return '';
+      const n = Number(pack.net_vol);
+      if (!Number.isFinite(n) || n === 0) return '';
+      return n > 0 ? 'morning-side-in' : 'morning-side-out';
+    },
+    async load() {
+      this.busy = true;
+      this.err = '';
+      try {
+        const r = await App.get('/api/morning/latest');
+        if (r.ok) {
+          this.view = r.view || null;
+        } else {
+          this.view = null;
+          this.err = '';
+        }
+      } catch (e) {
+        this.view = null;
+        this.err = String(e);
+      } finally {
+        this.busy = false;
+      }
+    },
+    async runBrief() {
+      this.busy = true;
+      this.err = '';
+      this.jobLines = ['已提交晨会生成任务…'];
+      try {
+        const r = await App.startJob('/api/jobs/morning', { refresh_intel: this.refreshIntel }, (snap) => {
+          if (snap.log && snap.log.length) this.jobLines = snap.log;
+        });
+        if (!r.ok) {
+          this.err = r.message || '生成失败';
+          if (r.snapshot && r.snapshot.log) this.jobLines = r.snapshot.log;
+          return;
+        }
+        this.jobLines = [];
+        await this.load();
+      } catch (e) {
+        this.err = String(e);
+      } finally {
+        this.busy = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,262 @@
+{% extends "base.html" %}
+{% block title %}交易计划 -- Xiaohui Trade{% endblock %}
+{% block content %}
+<div x-data="plansPage()" x-init="init()">
+  <div class="page-head">
+    <h1>交易计划</h1>
+    <p>
+      在这里写<strong>你打算用的</strong>触发价 / 止损 / 止盈。风控只读这些价，对照收盘做提醒，不改成交。
+      持仓表里的「止损价」是成本 − N×ATR，和这里不是同一条线。
+    </p>
+  </div>
+  <p class="help" style="margin:-8px 0 12px;" x-show="board.missing">
+    <span x-text="board.missing"></span> 只还没写价。
+    <a href="/risk" class="btn btn-primary btn-sm">去风控看仓位体检</a>
+  </p>
+  <p class="banner-err" x-show="err" x-text="err"></p>
+
+  <div class="card" style="margin-bottom:16px;">
+      <h2 class="card-title">名单（<span x-text="rows.length"></span>）</h2>
+      <p class="help">持仓、观察、已有计划合在一张表。点一行到下面改价。</p>
+      <div class="table-wrap" style="max-height:280px;overflow:auto;" x-show="rows.length">
+        <table class="app-table nowrap plan-board">
+          <thead>
+            <tr>
+              <th>代码</th>
+              <th>名称</th>
+              <th>来源</th>
+              <th class="text-right">现价</th>
+              <th class="text-right">触发</th>
+              <th class="text-right">止损</th>
+              <th class="text-right">止盈</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="r in rows" :key="r.ts_code">
+              <tr class="is-clickable" :class="code === r.ts_code ? 'is-on' : ''" @click="selectRow(r)">
+                <td class="col-code" x-text="r.ts_code"></td>
+                <td x-text="r.name"></td>
+                <td class="help" x-text="r.source"></td>
+                <td class="text-right" x-text="fmtPx(r.last_price)"></td>
+                <td class="text-right" x-text="fmtPx(r.trigger)"></td>
+                <td class="text-right" x-text="fmtPx(r.stop)"></td>
+                <td class="text-right" x-text="fmtPx(r.target)"></td>
+                <td>
+                  <span class="risk-tag" :class="statusClass(r.status)" x-text="r.status"></span>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <p class="help" x-show="!rows.length">没有观察、持仓或计划。到<a href="/live">实盘</a>加观察，或在下面输入代码新建。</p>
+  </div>
+
+  <div class="card">
+      <h2 class="card-title">编辑 <span x-text="form.name || form.ts_code || '—'"></span></h2>
+      <p class="help" x-show="form.last_price != null">
+        现价 <strong x-text="fmtPx(form.last_price)"></strong>
+        <span x-show="form.pct_1d != null" :class="pctClass(form.pct_1d)" x-text="fmtChg(form.pct_1d)"></span>
+      </p>
+      <datalist id="plan-code-datalist">
+        <template x-for="r in rows" :key="'opt-'+r.ts_code">
+          <option :value="r.ts_code" :label="r.name"></option>
+        </template>
+      </datalist>
+      <div class="risk-fields">
+        <label>代码
+          <input type="text" class="form-input" x-model="form.ts_code" list="plan-code-datalist"
+                 autocomplete="off" @change="loadEditor()">
+        </label>
+        <label>触发价
+          <input type="number" step="0.01" class="form-input" x-model.number="form.trigger" placeholder="进场">
+        </label>
+        <label>止损
+          <input type="number" step="0.01" class="form-input" x-model.number="form.stop">
+        </label>
+        <label>止盈
+          <input type="number" step="0.01" class="form-input" x-model.number="form.target">
+        </label>
+        <label>仓位占账户 %
+          <input type="number" step="0.5" class="form-input" x-model.number="form.size_pct">
+        </label>
+      </div>
+      <label class="help" style="display:block;margin-top:10px;">备注
+        <textarea class="form-textarea" rows="5" x-model="form.notes"
+                  placeholder="理由、催化剂、分批条件…" style="width:100%;margin-top:4px;"></textarea>
+      </label>
+      <label class="help" style="display:block;margin-top:8px;">
+        <input type="checkbox" x-model="form.add_watch"> 保存时写入观察列表
+      </label>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn btn-primary btn-sm" @click="save()" :disabled="saving || !form.ts_code">
+          <span x-text="saving ? '保存中…' : '保存'"></span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="loadEditor()" :disabled="!form.ts_code">重载</button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="removePlan()" :disabled="!form.has_plan">删除计划</button>
+      </div>
+      <p class="help" style="margin-top:8px;" x-show="msg" x-text="msg"></p>
+      <p style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;" x-show="form.ts_code">
+        <a class="btn btn-secondary btn-sm" :href="'/risk'">风控</a>
+        <a class="btn btn-secondary btn-sm" :href="'/live'">实盘</a>
+        <a class="btn btn-secondary btn-sm" :href="'/tech?source=holdings&code=' + encodeURIComponent(form.ts_code)">诊断</a>
+      </p>
+  </div>
+</div>
+<script>
+function plansPage() {
+  return {
+    rows: [],
+    board: { missing: 0 },
+    code: new URLSearchParams(location.search).get('code') || '',
+    form: {
+      ts_code: '',
+      name: '',
+      last_price: null,
+      pct_1d: null,
+      trigger: null,
+      stop: null,
+      target: null,
+      size_pct: null,
+      notes: '',
+      has_plan: false,
+      add_watch: false,
+    },
+    saving: false,
+    msg: '',
+    err: '',
+    fmtPx(v) {
+      if (v === null || v === undefined || v === '') return '—';
+      return Number(v);
+    },
+    fmtChg(v) {
+      if (v === null || v === undefined) return '';
+      const n = Number(v);
+      return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+    },
+    pctClass(v) {
+      if (v == null) return '';
+      if (v > 0) return 'pos';
+      if (v < 0) return 'neg';
+      return '';
+    },
+    statusClass(s) {
+      if (!s) return 'risk-tag-ok';
+      if (s.indexOf('触及') === 0) return 'risk-tag-over';
+      if (s === '未写价' || s === '无计划') return 'risk-tag-near';
+      return 'risk-tag-ok';
+    },
+    numOrNull(v) {
+      if (v === '' || v === null || v === undefined) return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    },
+    async init() {
+      await this.loadBoard();
+      const want = (this.code || '').trim().toUpperCase();
+      if (want) {
+        const hit = this.rows.find((r) => r.ts_code === want);
+        if (hit) await this.selectRow(hit);
+        else {
+          this.form.ts_code = want;
+          await this.loadEditor();
+        }
+      } else if (this.rows.length) {
+        await this.selectRow(this.rows[0]);
+      }
+    },
+    async loadBoard() {
+      this.err = '';
+      try {
+        const d = await App.get('/api/plans/board');
+        this.rows = d.rows || [];
+        this.board.missing = d.missing || 0;
+      } catch (e) {
+        this.err = String(e);
+        this.rows = [];
+      }
+    },
+    async selectRow(r) {
+      this.code = r.ts_code;
+      this.form.ts_code = r.ts_code;
+      this.form.name = r.name || r.ts_code;
+      this.form.last_price = r.last_price;
+      this.form.pct_1d = r.pct_1d;
+      await this.loadEditor();
+    },
+    async loadEditor() {
+      this.form.ts_code = (this.form.ts_code || '').trim().toUpperCase();
+      this.code = this.form.ts_code;
+      if (!this.form.ts_code) return;
+      this.msg = '';
+      const d = await App.get('/api/plans/one?ts_code=' + encodeURIComponent(this.form.ts_code));
+      const row = this.rows.find((r) => r.ts_code === this.form.ts_code);
+      this.form.name = (row && row.name) || this.form.name || this.form.ts_code;
+      this.form.last_price = row ? row.last_price : this.form.last_price;
+      this.form.pct_1d = row ? row.pct_1d : this.form.pct_1d;
+      this.form.trigger = d.trigger;
+      this.form.stop = d.stop;
+      this.form.target = d.target;
+      this.form.size_pct = d.size_pct;
+      this.form.notes = d.notes || '';
+      this.form.has_plan = !!d.ok;
+      this.form.add_watch = !(row && (row.source || '').indexOf('观察') >= 0);
+      if (!d.ok) this.msg = '还没有计划。填价格后保存，风控就能对照。';
+    },
+    async save() {
+      this.form.ts_code = (this.form.ts_code || '').trim().toUpperCase();
+      if (!this.form.ts_code) return;
+      this.saving = true;
+      this.msg = '';
+      this.err = '';
+      try {
+        const d = await App.post('/api/plans', {
+          ts_code: this.form.ts_code,
+          name: this.form.name,
+          trigger: this.numOrNull(this.form.trigger),
+          stop: this.numOrNull(this.form.stop),
+          target: this.numOrNull(this.form.target),
+          size_pct: this.numOrNull(this.form.size_pct),
+          notes: this.form.notes || '',
+          add_watch: !!this.form.add_watch,
+        });
+        if (d && d.ok === false) {
+          this.msg = d.message || '保存失败';
+          return;
+        }
+        this.msg = '已保存。风控页按这些价格对照收盘。';
+        this.form.has_plan = true;
+        await this.loadBoard();
+        const row = this.rows.find((r) => r.ts_code === this.form.ts_code);
+        if (row) {
+          this.form.name = row.name;
+          this.form.last_price = row.last_price;
+        }
+      } catch (e) {
+        this.msg = String(e);
+      } finally {
+        this.saving = false;
+      }
+    },
+    async removePlan() {
+      if (!this.form.ts_code || !this.form.has_plan) return;
+      if (!window.confirm('删除 ' + this.form.ts_code + ' 的计划？观察列表不会动。')) return;
+      const d = await App.del('/api/plans?ts_code=' + encodeURIComponent(this.form.ts_code));
+      if (d && d.ok === false) {
+        this.msg = d.message || '删除失败';
+        return;
+      }
+      this.form.trigger = null;
+      this.form.stop = null;
+      this.form.target = null;
+      this.form.size_pct = null;
+      this.form.notes = '';
+      this.form.has_plan = false;
+      this.msg = '计划已删。';
+      await this.loadBoard();
+    },
+  };
+}
+</script>
+{% endblock %}

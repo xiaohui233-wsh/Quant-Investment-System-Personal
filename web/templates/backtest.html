@@ -1,0 +1,657 @@
+{% extends "base.html" %}
+{% block title %}回测 -- Xiaohui Trade{% endblock %}
+{% block plotly %}
+<script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+<script defer src="/static/js/charts.js?v=9"></script>
+{% endblock %}
+{% block content %}
+<div x-data="backtestApp()" x-init="init()">
+  <div class="page-head">
+    <h1>回测验证</h1>
+    <p>在「策略」页定思路后，在此选<strong>中文策略名</strong>和代码，点运行。不懂指标含义可看绿色结果区说明。</p>
+  </div>
+
+  <div class="read-result">
+    <strong>结果怎么看：</strong>跑完后上方出现<strong>净值图</strong>；绿色框为摘要——总收益、年化、最大回撤、夏普、交易次数。
+    与基准比一眼判断强弱。不满意可换策略或日期再跑。历史记录点「净值图」重温。
+  </div>
+
+  <div id="backtest-chart-card" class="card" style="margin-bottom:16px;" x-show="chartTitle">
+    <h2 class="card-title" x-text="chartTitle"></h2>
+    <p class="help">紫线为策略净值，已按期初归一。</p>
+    <div id="backtest-nav-chart"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 12px;">① 单标的 · 技术策略</h2>
+    <div class="form-grid-2">
+      <label class="text-sm">策略
+        <select class="form-input" x-model="form.strategy" style="width:100%;margin-top:4px;">
+          <optgroup label="常用（较快）">
+            <template x-for="t in fastStrategies()" :key="t.key">
+              <option :value="t.key" x-text="strategyOpt(t)"></option>
+            </template>
+          </optgroup>
+          <optgroup label="缠论 / 唐奇安+ML（较慢，首次会现场预处理）">
+            <template x-for="t in slowStrategies()" :key="t.key">
+              <option :value="t.key" x-text="strategyOpt(t)"></option>
+            </template>
+          </optgroup>
+        </select>
+        <span class="help" x-show="techniqueDesc()" x-text="techniqueDesc()"></span>
+        <span class="help" x-show="isSlowStrategy()" style="color:#b45309;">
+          此策略较慢：缠论会现场拆笔/中枢，ML 会先训练再回测，请只选一只标的、勿连点。
+        </span>
+      </label>
+      <label class="text-sm">标的
+        <input class="form-input" type="text" x-model="form.code" list="bt-code-datalist"
+               placeholder="下拉点选或手动输入代码" style="width:100%;margin-top:4px;">
+      </label>
+      <label class="text-sm">开始日期
+        <span class="date-iso">
+          <input class="form-input" type="text" x-model="form.start" :placeholder="startPlaceholder" autocomplete="off">
+          <input type="date" tabindex="-1" :value="form.start" @input="form.start = $event.target.value">
+        </span>
+      </label>
+      <label class="text-sm">结束日期（可空）
+        <span class="date-iso">
+          <input class="form-input" type="text" x-model="form.end" :placeholder="latestDate" autocomplete="off">
+          <input type="date" tabindex="-1" :value="form.end" @input="form.end = $event.target.value">
+        </span>
+      </label>
+    </div>
+    <button class="btn btn-primary" style="margin-top:16px;" type="button" @click="run()" :disabled="busy">
+      <span x-text="busy ? '回测运行中…' : '运行回测'"></span>
+    </button>
+    <template x-if="err">
+      <p class="text-sm text-rose-700" style="margin-top:12px;" x-text="err"></p>
+    </template>
+    <template x-if="result.ok">
+      <div style="margin-top:16px;padding:12px;background:#f0fdf4;border-radius:8px;font-size:13px;">
+      <p><strong x-text="result.stats.name || form.strategy"></strong>
+        <span class="col-code" x-text="result.stats.ts_code"></span></p>
+      <p>总收益 <span x-text="fmtPct(result.stats.total_return)"></span> |
+        年化 <span x-text="fmtPct(result.stats.annual_return)"></span> |
+        最大回撤 <span x-text="fmtPct(result.stats.max_drawdown)"></span> |
+        夏普 <span x-text="Number(result.stats.sharpe).toFixed(2)"></span></p>
+      <p>基准 <span x-text="fmtPct(result.stats.benchmark_return)"></span> |
+        交易 <span x-text="result.stats.n_trades"></span> 次</p>
+      <p class="help" x-show="result.output_rel">回测已完成 → 页面顶部净值图，或点「近期回测」旁的净值图。</p>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 8px;">近期回测</h2>
+    <p class="help" style="margin-bottom:8px;">按策略名称、代码、回测区间区分；点「净值图」看曲线。</p>
+    <button class="btn btn-secondary btn-sm" type="button" @click="loadRecent()">刷新</button>
+    <ul class="help list-clip-5" style="list-style:none;padding:0;margin-top:8px;">
+      <template x-for="r in recent" :key="r.path">
+        <li style="margin-bottom:6px;">
+          <strong x-text="r.label || App.fileLabel(r.path)"></strong>
+          <button type="button" class="btn btn-secondary btn-sm" style="margin-left:8px;" @click="showNav(r.nav_rel || r.path, r.label)">净值图</button>
+        </li>
+      </template>
+    </ul>
+  </div>
+
+  <details class="card" style="margin-top:16px;padding:16px;">
+    <summary style="cursor:pointer;font-weight:600;font-size:15px;">② 组合回测与研究（可选）</summary>
+    <p class="help" style="margin:12px 0;">
+      <strong>图表在哪看？</strong>跑完后自动滚到<strong>本页顶部「净值图」</strong>；也可在「近期回测」点名称旁的净值图。
+      缠论、DQN 耗时长，请单独点。完整策略清单见 <a href="/strategies">策略页</a>。
+    </p>
+
+  <div class="card" style="margin-top:12px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 12px;">选股月度调仓回测</h2>
+    <p class="help" style="margin-bottom:12px;">沪深300 池、等权 Top N。耗时数分钟，请勿重复点击。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;max-width:720px;margin-bottom:12px;">
+      <label class="text-sm">开始
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="selectForm.start" :placeholder="startPlaceholder" autocomplete="off">
+          <input type="date" tabindex="-1" :value="selectForm.start" @input="selectForm.start = $event.target.value">
+        </span>
+      </label>
+      <label class="text-sm">结束（可空）
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="selectForm.end" :placeholder="latestDate" autocomplete="off">
+          <input type="date" tabindex="-1" :value="selectForm.end" @input="selectForm.end = $event.target.value">
+        </span>
+      </label>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn btn-primary btn-sm" type="button" @click="runSelect('fundamental')" :disabled="selectBusy">
+        基本面四因子
+      </button>
+      <button class="btn btn-primary btn-sm" type="button" @click="runSelect('tech')" :disabled="selectBusy">
+        技术因子（需先有 IC 汇总）
+      </button>
+    </div>
+    <template x-if="selectErr">
+      <p class="text-sm text-rose-700" style="margin-top:8px;" x-text="selectErr"></p>
+    </template>
+    <template x-if="selectResult.ok">
+      <div style="margin-top:12px;padding:12px;background:#eff6ff;border-radius:8px;font-size:13px;">
+        <p x-text="selectResult.kind === 'tech' ? '技术因子选股' : '基本面漏斗'"></p>
+        <p>总收益 <span x-text="fmtPct(selectResult.stats.total_return)"></span> |
+          年化 <span x-text="fmtPct(selectResult.stats.annual_return)"></span> |
+          最大回撤 <span x-text="fmtPct(selectResult.stats.max_drawdown)"></span></p>
+        <p>基准 <span x-text="fmtPct(selectResult.stats.benchmark_return)"></span> |
+          超额 <span x-text="fmtPct(selectResult.stats.excess_return)"></span></p>
+        <p class="help" x-show="selectResult.output_rel">已完成 → 请看页面顶部净值图。</p>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 12px;">MA60+ADX 趋势回测</h2>
+    <p class="help" style="margin-bottom:12px;">与实盘「MA60+ADX 趋势」同一规则；单标的 MA60 + ADX 门控。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;max-width:720px;">
+      <label class="text-sm">标的
+        <input class="form-input" type="text" x-model="trendForm.code" list="bt-code-datalist"
+               placeholder="下拉点选或输入筛选" autocomplete="off" style="width:160px;margin-top:4px;">
+      </label>
+      <label class="text-sm">开始
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="trendForm.start" :placeholder="startPlaceholder" autocomplete="off">
+          <input type="date" tabindex="-1" :value="trendForm.start" @input="trendForm.start = $event.target.value">
+        </span>
+      </label>
+      <label class="text-sm">结束（可空）
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="trendForm.end" :placeholder="latestDate" autocomplete="off">
+          <input type="date" tabindex="-1" :value="trendForm.end" @input="trendForm.end = $event.target.value">
+        </span>
+      </label>
+    </div>
+    <button class="btn btn-primary btn-sm" style="margin-top:12px;" type="button" @click="runTrend()" :disabled="trendBusy">
+      <span x-text="trendBusy ? 'MA60+ADX 回测中…' : '运行 MA60+ADX 趋势回测'"></span>
+    </button>
+    <template x-if="trendErr"><p class="text-sm text-rose-700" style="margin-top:8px;" x-text="trendErr"></p></template>
+    <template x-if="trendResult.ok">
+      <div style="margin-top:12px;padding:12px;background:#ecfdf5;border-radius:8px;font-size:13px;">
+        <p><strong x-text="trendResult.stats.ts_code"></strong></p>
+        <p>总收益 <span x-text="fmtPct(trendResult.stats.total_return)"></span> |
+          年化 <span x-text="fmtPct(trendResult.stats.annual_return)"></span> |
+          回撤 <span x-text="fmtPct(trendResult.stats.max_drawdown)"></span></p>
+        <p class="help" x-show="trendResult.output_rel">已完成 → 请看页面顶部净值图。</p>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 12px;">ATR 网格交易回测</h2>
+    <p class="help" style="margin-bottom:12px;">与实盘「ATR 网格」同一规则；可单选 ETF，或跑配置内全部 ATR 网格标的。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;max-width:720px;">
+      <label class="text-sm">标的
+        <select class="form-input" x-model="gridForm.code" style="min-width:200px;margin-top:4px;">
+          <option value="">全部 ATR 网格标的</option>
+          <template x-for="c in gridCodes" :key="c">
+            <option :value="c" x-text="c"></option>
+          </template>
+          <option value="__custom__">其他代码（手动输入）…</option>
+        </select>
+        <input class="form-input" type="text" x-show="gridForm.code === '__custom__'" x-model="gridForm.customCode"
+               list="bt-code-datalist" placeholder="下拉点选或输入" autocomplete="off" style="width:140px;margin-top:4px;">
+      </label>
+      <label class="text-sm">开始
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="gridForm.start" :placeholder="startPlaceholder" autocomplete="off">
+          <input type="date" tabindex="-1" :value="gridForm.start" @input="gridForm.start = $event.target.value">
+        </span>
+      </label>
+      <label class="text-sm">结束（可空）
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="gridForm.end" :placeholder="latestDate" autocomplete="off">
+          <input type="date" tabindex="-1" :value="gridForm.end" @input="gridForm.end = $event.target.value">
+        </span>
+      </label>
+    </div>
+    <button class="btn btn-primary btn-sm" style="margin-top:12px;" type="button" @click="runGrid()" :disabled="gridBusy">
+      <span x-text="gridBusy ? 'ATR 网格回测中…' : '运行 ATR 网格交易回测'"></span>
+    </button>
+    <template x-if="gridErr"><p class="text-sm text-rose-700" style="margin-top:8px;" x-text="gridErr"></p></template>
+    <template x-for="run in gridRuns" :key="run.ts_code">
+      <div style="margin-top:12px;padding:12px;background:#faf5ff;border-radius:8px;font-size:13px;">
+        <p><strong x-text="run.ts_code"></strong></p>
+        <p>总收益 <span x-text="fmtPct(run.stats.total_return)"></span> |
+          年化 <span x-text="fmtPct(run.stats.annual_return)"></span> |
+          回撤 <span x-text="fmtPct(run.stats.max_drawdown)"></span></p>
+        <p class="help" x-show="run.output_rel">
+          已完成 → <button type="button" class="btn btn-secondary btn-sm" @click="showNav(run.output_rel)">看净值图</button>
+        </p>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 12px;">网格研究（等距 / 箱体 / 对照 / 联动）</h2>
+    <p class="help" style="margin-bottom:12px;">
+      与实盘 ATR 网格不同：<strong>经典等距网格</strong>、<strong>中枢网格（箱体）</strong>仅作研究；参数来自当前配置，不改账本。
+    </p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-top:8px;">
+      <label class="text-sm">标的
+        <input class="form-input" type="text" x-model="grForm.code" list="bt-code-datalist"
+               placeholder="下拉点选或输入" autocomplete="off" style="width:140px;margin-top:4px;">
+      </label>
+      <label class="text-sm">开始
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="rangeAdv.start" :placeholder="startPlaceholder" autocomplete="off">
+          <input type="date" tabindex="-1" :value="rangeAdv.start" @input="rangeAdv.start = $event.target.value">
+        </span>
+      </label>
+      <label class="text-sm">结束（可空）
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="rangeAdv.end" :placeholder="latestDate" autocomplete="off">
+          <input type="date" tabindex="-1" :value="rangeAdv.end" @input="rangeAdv.end = $event.target.value">
+        </span>
+      </label>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+      <button class="btn btn-primary btn-sm" type="button" @click="runGr('classic')" :disabled="grBusy">经典等距网格</button>
+      <button class="btn btn-primary btn-sm" type="button" @click="runGr('pivot')" :disabled="grBusy">中枢网格（箱体）</button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="runGr('compare')" :disabled="grBusy">网格三策略对照</button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="runGr('link')" :disabled="grBusy">网格×趋势联动</button>
+    </div>
+    <p class="text-sm text-rose-700" style="margin-top:8px;" x-show="grErr" x-text="grErr"></p>
+    <p class="help" style="margin-top:8px;white-space:pre-wrap;font-size:13px;" x-show="grMsg" x-text="grMsg"></p>
+    <div class="table-wrap" style="margin-top:8px;" x-show="grCompareRows.length">
+      <table class="app-table text-xs">
+        <thead><tr><th>策略名</th><th>总收益</th><th>年化</th><th>回撤</th></tr></thead>
+        <tbody>
+          <template x-for="row in grCompareRows" :key="row.kind">
+            <tr>
+              <td x-text="row.name || row.kind"></td>
+              <td x-text="row.total_return != null ? fmtPct(row.total_return) : (row.error || '—')"></td>
+              <td x-text="row.annual_return != null ? fmtPct(row.annual_return) : '—'"></td>
+              <td x-text="row.max_drawdown != null ? fmtPct(row.max_drawdown) : '—'"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+      <p class="help">对照表无合并净值；顶部净值图展示「经典等距网格」曲线，可与买入持有对比。</p>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="font-size:16px;font-weight:600;margin:0 0 12px;">龙头 / 轮动 / DQN 研究</h2>
+    <p class="help" style="margin-bottom:8px;">
+      龙头、轮动用本块日期；全市场扫描较久。DQN 训练区间见系统配置的强化学习段。
+    </p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:12px;">
+      <label class="text-sm">回测开始
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="rangeAdv.start" :placeholder="startPlaceholder" autocomplete="off">
+          <input type="date" tabindex="-1" :value="rangeAdv.start" @input="rangeAdv.start = $event.target.value">
+        </span>
+      </label>
+      <label class="text-sm">回测结束（可空）
+        <span class="date-iso" style="width:160px;">
+          <input class="form-input" type="text" x-model="rangeAdv.end" :placeholder="latestDate" autocomplete="off">
+          <input type="date" tabindex="-1" :value="rangeAdv.end" @input="rangeAdv.end = $event.target.value">
+        </span>
+      </label>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn btn-primary btn-sm" type="button" @click="runExtra('dragon')" :disabled="extraBusy">龙头回测</button>
+      <button class="btn btn-primary btn-sm" type="button" @click="runExtra('rotation')" :disabled="extraBusy">轮动回测</button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="runExtra('rl-train')" :disabled="extraBusy">DQN 训练</button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="runExtra('rl-signal')" :disabled="extraBusy">DQN 日信号</button>
+    </div>
+    <p class="text-sm" style="margin-top:8px;" x-show="extraMsg" x-text="extraMsg"></p>
+  </div>
+
+  </details>
+
+  <datalist id="bt-code-datalist">
+    <template x-for="c in codePicks" :key="c.ts_code">
+          <option :value="c.ts_code" :label="App.codePickLabel(c)"></option>
+    </template>
+  </datalist>
+</div>
+<script>
+function backtestApp() {
+  return {
+    catalog: { technique_for_web: [], technique_web: [] },
+    latestDate: '',
+    form: { strategy: 'double_ma', code: '', start: '', end: '' },
+    busy: false,
+    selectBusy: false,
+    err: '',
+    selectErr: '',
+    result: {},
+    selectResult: {},
+    gridCodes: [],
+    codePicks: [],
+    gridForm: { code: '', customCode: '', start: '', end: '' },
+    gridBusy: false,
+    gridErr: '',
+    gridRuns: [],
+    trendForm: { code: '', start: '', end: '' },
+    trendBusy: false,
+    trendErr: '',
+    trendResult: {},
+    rangeAdv: { start: '', end: '' },
+    grForm: { code: '' },
+    grBusy: false,
+    grErr: '',
+    grMsg: '',
+    grCompareRows: [],
+    extraBusy: false,
+    extraMsg: '',
+    selectForm: { start: '', end: '' },
+    recent: [],
+    chartTitle: '',
+    async showNav(rel, titleHint) {
+      if (!rel) {
+        App.toast('没有对应的回测目录', 'warn');
+        return;
+      }
+      try {
+        const d = await App.get('/api/backtest/nav?rel=' + encodeURIComponent(rel));
+        const msg = (d && (d.message || d.detail)) || '无法加载净值';
+        if (!d || typeof d !== 'object' || d.ok !== true) {
+          App.toast(msg, 'warn');
+          return;
+        }
+        if (!window.Plotly || !window.ChartKit) {
+          App.toast('图表库未加载，请刷新页面', 'warn');
+          return;
+        }
+        const row = this.recent.find((x) => x.path === rel || x.nav_rel === rel);
+        const title = titleHint || row?.label || rel;
+        this.chartTitle = title + '（' + d.start + ' ~ ' + d.end + '）';
+        await this.$nextTick();
+        const drawn = ChartKit.renderNavLine(
+          'backtest-nav-chart',
+          d.points,
+          this.chartTitle,
+          d.bench_points || [],
+          d.bench_label || ''
+        );
+        if (!drawn) {
+          App.toast('净值图画不出来，请刷新页面', 'warn');
+          return;
+        }
+        this.scrollToChart();
+      } catch (e) {
+        App.toast(String(e.message || e), 'warn');
+      }
+    },
+    fmtPct(v) {
+      const n = Number(v);
+      if (Number.isNaN(n)) return '—';
+      return (n * 100).toFixed(2) + '%';
+    },
+    strategyOpt(t) {
+      if (window.StrategyLabels) return StrategyLabels.optionLabel(t, false);
+      return t.name_zh || t.name || t.key;
+    },
+    fastStrategies() {
+      return (this.catalog.technique_web || []).filter((t) => !t.slow);
+    },
+    slowStrategies() {
+      return (this.catalog.technique_web || []).filter((t) => t.slow);
+    },
+    isSlowStrategy() {
+      const t = (this.catalog.technique_web || []).find((x) => x.key === this.form.strategy);
+      return Boolean(t?.slow);
+    },
+    techniqueDesc() {
+      const t = (this.catalog.technique_web || []).find((x) => x.key === this.form.strategy);
+      return t?.desc || '';
+    },
+    rangePayload() {
+      return {
+        start: this.rangeAdv.start || null,
+        end: this.rangeAdv.end || null,
+      };
+    },
+    scrollToChart() {
+      const el = document.getElementById('backtest-chart-card');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    get startPlaceholder() {
+      return this.catalog.backtest_start || '';
+    },
+    isoDate(v) {
+      return v ? String(v).slice(0, 10) : '';
+    },
+    async init() {
+      await Promise.all([this.loadCatalog(), this.loadLatestDate()]);
+      await this.loadCodePicks();
+      await this.loadGridCodes();
+      await this.loadRecent();
+      this.applyUrlParams();
+    },
+    applyUrlParams() {
+      // 支持从策略页「去回测」直达：/backtest?strategy=KEY&code=CODE
+      const q = new URLSearchParams(window.location.search);
+      const s = q.get('strategy');
+      const c = q.get('code');
+      if (s) this.form.strategy = s;
+      if (c) this.form.code = String(c).toUpperCase();
+    },
+    async loadLatestDate() {
+      try {
+        const d = await App.get('/api/data/summary');
+        const a = this.isoDate(d.last_daily);
+        const b = this.isoDate(d.last_spot);
+        this.latestDate = (a >= b ? a : b) || '';
+      } catch (e) {
+        this.latestDate = '';
+      }
+    },
+    async loadCodePicks() {
+      try {
+        const r = await App.loadCodePicks();
+        this.codePicks = r.items || [];
+        const pref = r.preferred || '';
+        this.form.code = pref;
+        if (!this.trendForm.code) this.trendForm.code = pref;
+        if (!this.grForm.code) this.grForm.code = pref;
+      } catch (e) {
+        this.codePicks = [];
+      }
+    },
+    async loadGridCodes() {
+      try {
+        const r = await App.get('/api/backtest/grid-codes');
+        this.gridCodes = r.items || [];
+        if (this.gridCodes.length && !this.gridForm.code) {
+          const pref = this.form.code;
+          this.gridForm.code = this.gridCodes.includes(pref) ? pref : this.gridCodes[0];
+        }
+        this.gridForm.start = this.catalog.backtest_start || '';
+      } catch (e) {
+        this.gridCodes = [];
+      }
+    },
+    async loadCatalog() {
+      try {
+        this.catalog = await App.get('/api/strategies/catalog');
+        const bs = this.catalog.backtest_start || '';
+        const be = this.catalog.backtest_end || '';
+        this.form.start = bs;
+        this.gridForm.start = bs;
+        this.trendForm.start = bs;
+        this.rangeAdv.start = bs;
+        this.rangeAdv.end = be;
+        this.selectForm.start = bs;
+        this.selectForm.end = be;
+        if (this.catalog.technique_for_web?.length && !this.catalog.technique_for_web.includes(this.form.strategy)) {
+          this.form.strategy = this.catalog.technique_for_web[0];
+        }
+      } catch (e) {
+        this.err = String(e);
+      }
+    },
+    async run() {
+      this.busy = true;
+      this.err = '';
+      this.result = {};
+      try {
+        this.result = await App.post('/api/backtest/technique', {
+          strategy: this.form.strategy,
+          code: this.form.code || null,
+          start: this.form.start || null,
+          end: this.form.end || null,
+        });
+        if (!this.result.ok) this.err = this.result.detail || '失败';
+        if (this.result.ok && this.result.output_rel) {
+          await this.showNav(this.result.output_rel, this.result.label);
+        }
+        await this.loadRecent();
+      } catch (e) {
+        this.err = String(e);
+      } finally {
+        this.busy = false;
+      }
+    },
+    async loadRecent() {
+      try {
+        const r = await App.get('/api/backtest/recent');
+        this.recent = r.items || [];
+      } catch (e) {
+        this.recent = [];
+      }
+    },
+    async runSelect(kind) {
+      this.selectBusy = true;
+      this.selectErr = '';
+      this.selectResult = {};
+      try {
+        this.selectResult = await App.post('/api/backtest/select', {
+          kind,
+          start: this.selectForm.start || null,
+          end: this.selectForm.end || null,
+        });
+        if (!this.selectResult.ok) this.selectErr = '失败';
+        if (this.selectResult.ok && this.selectResult.output_rel) {
+          await this.showNav(this.selectResult.output_rel, this.selectResult.label);
+        }
+        await this.loadRecent();
+      } catch (e) {
+        this.selectErr = String(e);
+      } finally {
+        this.selectBusy = false;
+      }
+    },
+    async runTrend() {
+      this.trendBusy = true;
+      this.trendErr = '';
+      this.trendResult = {};
+      try {
+        this.trendResult = await App.post('/api/backtest/trend-ma60', {
+          code: this.trendForm.code || null,
+          start: this.trendForm.start || null,
+          end: this.trendForm.end || null,
+        });
+        if (!this.trendResult.ok) this.trendErr = this.trendResult.detail || '失败';
+        if (this.trendResult.ok && this.trendResult.output_rel) {
+          await this.showNav(this.trendResult.output_rel, this.trendResult.label);
+        }
+        await this.loadRecent();
+      } catch (e) {
+        this.trendErr = String(e);
+      } finally {
+        this.trendBusy = false;
+      }
+    },
+    async runGr(kind) {
+      this.grBusy = true;
+      this.grErr = '';
+      this.grMsg = '';
+      this.grCompareRows = [];
+      const body = { code: this.grForm.code || null, ...this.rangePayload() };
+      const paths = {
+        classic: '/api/backtest/grid-classic',
+        pivot: '/api/backtest/grid-pivot',
+        compare: '/api/backtest/grid-compare',
+        link: '/api/backtest/grid-trend-link',
+      };
+      try {
+        const r = await App.post(paths[kind], body);
+        if (r.ok === false) {
+          this.grErr = r.message || '失败';
+        } else if (kind === 'compare') {
+          this.grCompareRows = (r.rows || []).map((row) => ({
+            ...row,
+            name: row.name || (StrategyLabels && StrategyLabels.backtestKindLabel(row.kind)) || row.kind,
+          }));
+          this.grMsg = this.grCompareRows.length
+            ? '网格三策略对照完成（下表）；顶部净值图=经典等距网格。'
+            : '对照完成。';
+          const chartRel = r.chart_output_rel || r.output_rel;
+          if (chartRel) await this.showNav(chartRel, r.label || chartRel);
+        } else if (kind === 'link') {
+          this.grMsg =
+            `经典等距网格 ${this.fmtPct(r.classic_total_return)} | MA60+ADX 趋势 ${this.fmtPct(r.trend_total_return)}；`
+            + `震荡/趋势/中性天数见 summary，顶部图为经典等距网格净值。`;
+          if (r.output_rel) await this.showNav(r.output_rel, r.label || r.output_rel);
+        } else {
+          const nm = kind === 'classic' ? '经典等距网格' : '中枢网格（箱体）';
+          this.grMsg = `${nm} 总收益 ${this.fmtPct(r.stats?.total_return)}；请看顶部净值图。`;
+          if (r.output_rel) await this.showNav(r.output_rel, r.label);
+        }
+        await this.loadRecent();
+      } catch (e) {
+        this.grErr = String(e);
+      } finally {
+        this.grBusy = false;
+      }
+    },
+    async runExtra(kind) {
+      this.extraBusy = true;
+      this.extraMsg = '运行中…';
+      const path = {
+        dragon: '/api/backtest/dragon',
+        rotation: '/api/backtest/rotation',
+        'rl-train': '/api/backtest/rl-train',
+        'rl-signal': '/api/backtest/rl-signal',
+      }[kind];
+      try {
+        const extraBody = kind === 'rl-train' ? { episodes: 40 } : this.rangePayload();
+        const r = await App.post(path, extraBody);
+        if (r.ok === false) {
+          this.extraMsg = r.message || '失败';
+        } else if (r.stats) {
+          const s = r.stats;
+          this.extraMsg = `总收益 ${this.fmtPct(s.total_return)}，交易 ${s.n_trades ?? '—'} 次`;
+        } else {
+          this.extraMsg = r.message || '已完成，请查看近期产物。';
+        }
+        await this.loadRecent();
+      } catch (e) {
+        this.extraMsg = String(e);
+      } finally {
+        this.extraBusy = false;
+      }
+    },
+    async runGrid() {
+      this.gridBusy = true;
+      this.gridErr = '';
+      this.gridRuns = [];
+      try {
+        let code = this.gridForm.code;
+        if (code === '__custom__') code = (this.gridForm.customCode || '').trim();
+        const body = {
+          code: code || null,
+          start: this.gridForm.start || null,
+          end: this.gridForm.end || null,
+        };
+        const r = await App.post('/api/backtest/grid', body);
+        this.gridRuns = r.runs || [];
+        const first = (r.runs || []).find((x) => x.output_rel);
+        if (first) await this.showNav(first.output_rel, first.label);
+        await this.loadRecent();
+      } catch (e) {
+        this.gridErr = String(e);
+      } finally {
+        this.gridBusy = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

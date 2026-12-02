@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+{% block title %}选策略 -- Xiaohui Trade{% endblock %}
+{% block content %}
+<div x-data="strategiesHub()" x-init="init()">
+  <div class="page-head">
+    <h1>选哪种策略</h1>
+    <p>先看「诊断」里的 ADX 阶段，再对照下表。研究类策略到「回测」验证；运行信号在「实盘」。</p>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 class="card-title">按标的选策略</h2>
+    <p class="help" style="margin:0 0 10px;">输入你感兴趣的股票代码，自动判定 ADX 阶段并推荐适配策略；点「去回测」直接带着该代码跳到回测页。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+      <input type="text" class="form-input" list="strat-code-datalist" placeholder="代码，如 510300.SH / XAUUSD.SPOT"
+             x-model="pickCode" autocomplete="off" style="flex:1;min-width:160px;max-width:320px;">
+      <button class="btn btn-primary btn-sm" type="button" @click="loadRegime()" :disabled="regimeBusy">
+        <span x-text="regimeBusy ? '判定中…' : '判定阶段并推荐'"></span>
+      </button>
+    </div>
+    <datalist id="strat-code-datalist">
+      <template x-for="c in codePicks" :key="c.ts_code">
+        <option :value="c.ts_code" :label="App.codePickLabel(c)"></option>
+      </template>
+    </datalist>
+    <p class="banner-err" x-show="regimeMsg" x-text="regimeMsg" style="margin:0 0 8px;"></p>
+    <template x-if="regime.ok">
+      <div>
+        <div class="banner" style="margin-bottom:10px;">
+          <span class="banner-text">
+            <span x-text="regime.name || pickCode"></span>
+            · 截止 <span x-text="regime.asof"></span>
+            · 阶段 <strong :class="'regime-'+regime.regime" x-text="regimeLabel(regime.regime)"></strong>
+            · 方向 <strong :class="'dir-'+(regime.direction||'flat')" x-text="dirLabel(regime.direction)"></strong>
+            · ADX <span x-text="fmtAdx(regime.adx)"></span>（<span x-text="slopeLabel(regime.adx_slope)"></span>）
+          </span>
+        </div>
+        <p class="help" style="margin:0 0 4px;" x-text="regime.hint"></p>
+        <p class="help" style="margin:0 0 6px;" x-text="'方向依据：' + (regime.direction_hint || '')"></p>
+        <p class="help" style="margin:0 0 8px;color:#b45309;" x-show="dirNote()" x-text="dirNote()"></p>
+        <div class="table-wrap">
+          <table class="app-table">
+            <thead><tr><th>推荐策略</th><th>类型</th><th>一句话</th><th></th></tr></thead>
+            <tbody>
+              <template x-for="t in recommended()" :key="t.key">
+                <tr>
+                  <td><strong x-text="t.name_zh || t.name"></strong></td>
+                  <td x-text="t.category || '—'"></td>
+                  <td class="help" x-text="t.desc || ''"></td>
+                  <td><a class="btn btn-secondary btn-sm" :href="backtestHref(t.key)">去回测 →</a></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 class="card-title">按市场阶段</h2>
+    <table class="regime-matrix app-table">
+      <thead><tr><th>ADX 阶段</th><th>适合思路</th><th>可回测示例</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="regime-trend">趋势</span></td>
+          <td>突破、均线、MA60+ADX 趋势</td>
+          <td>双均线金叉死叉、唐奇安突破、MACD 金叉死叉、MA60+ADX 趋势回测</td>
+        </tr>
+        <tr>
+          <td><span class="regime-range">震荡</span></td>
+          <td>网格、均值回归、布林带</td>
+          <td>布林带上下轨、乖离率、RSI、ATR 网格交易回测</td>
+        </tr>
+        <tr>
+          <td><span class="regime-gray">过渡</span></td>
+          <td>观望或 ADX 自适应</td>
+          <td>ADX 切换 MACD/RSI</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="help" style="margin-top:10px;">单票阶段：打开 <a href="/tech">诊断</a> 点选标的，或在 <a href="/review">研究台</a> 输入代码查 ADX。</p>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <h2 class="card-title" style="margin:0;">技术策略目录（可网页回测）</h2>
+      <a href="/backtest" class="btn btn-primary btn-sm">去回测验证 →</a>
+    </div>
+    <div class="table-wrap">
+      <table class="app-table">
+        <thead><tr><th>中文名</th><th>类型</th><th>一句话</th></tr></thead>
+        <tbody>
+          <template x-for="t in (catalog.technique_web || []).filter(x => !x.slow)" :key="t.key">
+            <tr>
+              <td><strong x-text="t.name_zh || t.name"></strong></td>
+              <td x-text="t.category || '—'"></td>
+              <td class="help" x-text="t.desc || '见回测页'"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <p class="help" style="margin-top:10px;">
+      上表为回测页① 下拉里<strong>常用（较快）</strong>策略。缠论、唐奇安+ML 在下一表，同一下拉的第二组。
+    </p>
+  </div>
+
+  <div class="card" style="margin-top:16px;" x-show="(catalog.technique_prep||[]).length">
+    <h2 class="card-title">缠论 / 唐奇安+ML（回测页① 下拉第二组）</h2>
+    <div class="table-wrap">
+      <table class="app-table">
+        <thead><tr><th>中文名</th><th>类型</th><th>说明</th><th>运行时会做什么</th></tr></thead>
+        <tbody>
+          <template x-for="t in catalog.technique_prep || []" :key="t.key">
+            <tr>
+              <td><strong x-text="t.name_zh"></strong></td>
+              <td x-text="t.category || '—'"></td>
+              <td class="help" x-text="t.desc"></td>
+              <td class="help" x-text="t.prep_note + '（回测时自动做，无需另跑脚本）'"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 class="card-title">组合 / 选股 / 研究类回测（在回测页② 高级区）</h2>
+    <div class="table-wrap">
+      <table class="app-table">
+        <thead><tr><th>名称</th><th>入口</th><th>说明</th></tr></thead>
+        <tbody>
+          <template x-for="b in catalog.backtest_suite || []" :key="b.name_zh">
+            <tr>
+              <td><strong x-text="b.name_zh"></strong></td>
+              <td x-text="b.where"></td>
+              <td class="help" x-text="b.desc"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <p class="help" style="margin-top:10px;">
+      高级区可改<strong>共用开始/结束日期</strong>（与 MA60+ADX、ATR 网格各自区间独立）。清单与名称以本页为准。
+    </p>
+    <a href="/backtest" class="btn btn-primary btn-sm" style="margin-top:8px;">打开回测页 →</a>
+  </div>
+</div>
+<script>
+function strategiesHub() {
+  return {
+    catalog: {},
+    codePicks: [],
+    pickCode: '',
+    regime: {},
+    regimeBusy: false,
+    regimeMsg: '',
+    async init() {
+      this.catalog = await App.get('/api/strategies/catalog');
+      try {
+        const r = await App.loadCodePicks();
+        this.codePicks = r.items || [];
+        if (!this.pickCode) this.pickCode = r.preferred || '';
+      } catch (e) {
+        this.codePicks = [];
+      }
+    },
+    regimeLabel(k) {
+      return { trend: '趋势', range: '震荡', gray: '过渡', unknown: '—' }[k] || k || '—';
+    },
+    fmtAdx(v) {
+      const n = Number(v);
+      return Number.isNaN(n) ? '—' : n.toFixed(1);
+    },
+    dirLabel(k) {
+      return { up: '偏多', down: '偏空', flat: '中性' }[k] || '—';
+    },
+    slopeLabel(k) {
+      return { up: '上行', down: '回落', flat: '走平' }[k] || '—';
+    },
+    dirNote() {
+      const r = this.regime || {};
+      if (!r.ok) return '';
+      if (r.regime === 'trend' && r.direction === 'down') {
+        return '提示：趋势但方向偏空，本仓回测以做多逻辑为主，建议观望或等待反转确认，突破追多/网格需谨慎。';
+      }
+      if (r.regime === 'trend' && r.adx_slope === 'down') {
+        return '提示：方向偏多但 ADX 高位回落，趋势可能进入衰竭段，注意止盈与回踩。';
+      }
+      return '';
+    },
+    async loadRegime() {
+      const code = (this.pickCode || '').trim();
+      if (!code) { this.regimeMsg = '请先填写代码'; this.regime = {}; return; }
+      this.regimeBusy = true;
+      this.regimeMsg = '';
+      this.regime = {};
+      try {
+        const r = await App.post('/api/research/regime', { ts_code: code });
+        this.regime = r || {};
+        if (!r || !r.ok) this.regimeMsg = (r && (r.message || r.error)) || 'ADX 计算失败';
+      } catch (e) {
+        this.regimeMsg = String(e);
+      } finally {
+        this.regimeBusy = false;
+      }
+    },
+    recommended() {
+      const reg = this.regime && this.regime.regime;
+      const pick = (window.StrategyLabels && StrategyLabels.regimePick)
+        ? StrategyLabels.regimePick(reg) : { backtest: [] };
+      const byKey = {};
+      ((this.catalog && this.catalog.technique_web) || []).forEach((t) => { byKey[t.key] = t; });
+      return (pick.backtest || []).map((k) => byKey[k]).filter(Boolean);
+    },
+    backtestHref(key) {
+      const code = encodeURIComponent((this.pickCode || '').trim());
+      return '/backtest?strategy=' + encodeURIComponent(key) + '&code=' + code;
+    },
+    portfolioMode(r) {
+      if (window.StrategyLabels && StrategyLabels.portfolioModeLabel) {
+        return StrategyLabels.portfolioModeLabel(r);
+      }
+      return r?.mode_zh || r?.strategy || r?.leg || '—';
+    },
+  };
+}
+</script>
+{% endblock %}

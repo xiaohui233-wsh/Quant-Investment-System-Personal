@@ -1,0 +1,757 @@
+{% extends "base.html" %}
+{% block title %}选股 -- Xiaohui Trade{% endblock %}
+{% block plotly %}
+<script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+<script defer src="/static/js/charts.js?v=9"></script>
+{% endblock %}
+{% block content %}
+<div x-data="discoverPage()" x-init="init()">
+  <div class="page-head">
+    <h1>选股</h1>
+    <p>过关后勾选保存，再进诊断。</p>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <div class="card-header" style="border:none;padding:0;margin-bottom:12px;">
+      <span class="card-title">基本面</span>
+    </div>
+    <div class="toolbar-row" style="margin-bottom:12px;">
+      <button type="button" class="btn btn-primary btn-sm" @click="runFundamental()" :disabled="fundBusy">
+        <span x-text="fundBusy ? '财务扫描中…' : '运行筛选'"></span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm"
+              @click="loadLastPoolTable()" :disabled="fundBusy || fundPoolCount === 0"
+              x-show="fundPoolCount > 0 && !fundThresholdRows.length">
+        载入上次（<span x-text="fundPoolCount"></span> 只）
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm"
+              @click="clearPoolTable()" :disabled="fundBusy"
+              x-show="fundPoolCount > 0">清空过关表</button>
+      <a href="/tech?source=shortlist" class="btn btn-secondary btn-sm" x-show="shortlistCount > 0">去诊断</a>
+    </div>
+    <p class="help" x-show="fundMsg" x-text="fundMsg"></p>
+    <p class="help" style="color:#b45309;" x-show="fundErr" x-text="fundErr"></p>
+
+    <p class="help" style="margin:8px 0 4px;font-weight:600;">过关口径 · <span x-text="funnel.universe_label"></span></p>
+    <div class="screen-modes">
+      <template x-for="m in poolModes" :key="m.id">
+        <label :class="funnel.pool_mode === m.id ? 'is-on' : ''">
+          <input type="radio" name="pool_mode" :value="m.id" x-model="funnel.pool_mode" @change="onPoolModeChange()">
+          <span>
+            <span class="mode-title" x-text="m.label"></span>
+            <span class="mode-hint" x-text="m.hint"></span>
+          </span>
+        </label>
+      </template>
+    </div>
+
+    <details class="screen-rule-fold" style="margin:10px 0;">
+      <summary>筛选规则</summary>
+      <div class="screen-rule-block">
+        <h3>硬门槛 · 五层同时满足</h3>
+        <div class="risk-fields">
+          <label>ROE ≥ %
+            <input type="number" step="0.5" class="form-input" x-model.number="funnel.roe_min">
+          </label>
+          <label>净利同比 ≥ %
+            <input type="number" step="0.5" class="form-input" x-model.number="funnel.netprofit_yoy_min">
+          </label>
+          <label>毛利率 ≥ %
+            <input type="number" step="0.5" class="form-input" x-model.number="funnel.gross_margin_min">
+          </label>
+          <label>资产负债率 ≤ %
+            <input type="number" step="0.5" class="form-input" x-model.number="funnel.debt_max">
+          </label>
+          <label>现金流/净利润 ≥
+            <input type="number" step="0.05" class="form-input" x-model.number="funnel.ocf_to_profit_min">
+          </label>
+        </div>
+      </div>
+      <div class="screen-rule-block">
+        <h3>行业分</h3>
+        <div class="risk-fields">
+          <label>行业总分 ≥
+            <input type="number" step="1" class="form-input" x-model.number="funnel.score_min">
+          </label>
+        </div>
+      </div>
+      <div class="screen-rule-block">
+        <h3>股票池过滤</h3>
+        <div class="risk-fields">
+          <label>上市满（天）
+            <input type="number" step="30" class="form-input" x-model.number="funnel.min_list_days">
+          </label>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+          <label class="help"><input type="checkbox" x-model="funnel.exclude_st"> 剔除 ST</label>
+          <label class="help"><input type="checkbox" x-model="funnel.exclude_bse"> 剔除北交所</label>
+        </div>
+      </div>
+      <div style="margin:8px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn btn-secondary btn-sm" @click="saveFunnel()" :disabled="funnelSaving">
+          <span x-text="funnelSaving ? '保存中…' : '保存规则'"></span>
+        </button>
+        <span class="help" x-show="funnelSaveMsg" x-text="funnelSaveMsg"></span>
+      </div>
+    </details>
+    <p class="help" x-show="fundThresholdRows.length" style="margin-bottom:8px;">
+      当前口径「<span x-text="poolLabel"></span>」过关 <strong x-text="fundThresholdRows.length"></strong> 只
+      （门槛 <span x-text="thresholdCount"></span> / 行业分 <span x-text="industryCount"></span>）
+    </p>
+    <div x-show="shortlistItems.length" style="margin-top:12px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+        <h3 class="text-sm font-semibold" style="margin:0;">
+          待诊断名单（<span x-text="shortlistCount"></span> 只，点「去诊断」只看这些）
+        </h3>
+        <button type="button" class="btn btn-secondary btn-sm" @click="clearShortlist()">清空短名单</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        <template x-for="it in shortlistItems" :key="it.ts_code">
+          <span class="help" style="border:1px solid #e5e7eb;border-radius:6px;padding:2px 8px;display:inline-flex;gap:6px;align-items:center;">
+            <span x-text="it.name || it.ts_code"></span>
+            <button type="button" class="btn btn-secondary btn-sm" @click="removeShortlistOne(it.ts_code)">移出</button>
+          </span>
+        </template>
+      </div>
+    </div>
+    <div x-show="fundThresholdRows.length" style="margin-top:12px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+        <h3 class="text-sm font-semibold" style="margin:0;">
+          过关表 · <span x-text="poolLabel"></span>（<span x-text="fundThresholdRows.length"></span> 只；勾选保存后才进诊断）
+        </h3>
+        <button type="button" class="btn btn-primary btn-sm" @click="saveShortlist()" :disabled="shortlistSaving">
+          <span x-text="shortlistSaving ? '保存中…' : '保存勾选'"></span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="pickAllPool()">全选</button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="pickNonePool()">全不选</button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="pickRadarHits()" x-show="radarRows.length">勾上雷达命中</button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="addPickedToWatch()" :disabled="!pickedCount">加入观察（仅勾选）</button>
+        <span class="help" x-show="shortlistMsg" x-text="shortlistMsg"></span>
+        <span class="help">已保存 <strong x-text="shortlistCount"></strong> 只 · 当前勾选 <strong x-text="pickedCount"></strong> 只</span>
+      </div>
+      <div class="table-wrap" style="max-height:320px;overflow:auto;">
+        <table class="app-table text-xs">
+          <thead><tr>
+            <th style="width:32px;"></th>
+            <th>代码</th><th>名称</th><th>行业</th><th>来源</th><th>行业分</th><th>ROE</th><th>净利同比</th>
+          </tr></thead>
+          <tbody>
+            <template x-for="row in fundThresholdRows" :key="row.ts_code">
+              <tr>
+                <td><input type="checkbox" :checked="!!picked[row.ts_code]" @change="togglePick(row.ts_code)"></td>
+                <td class="col-code" x-text="row.ts_code"></td>
+                <td x-text="row.name"></td>
+                <td x-text="row.industry"></td>
+                <td x-text="row.via"></td>
+                <td x-text="row.score"></td>
+                <td x-text="row.roe"></td>
+                <td x-text="row.netprofit_yoy"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 class="card-title">行业利润率</h2>
+    <p class="help" x-text="marginNote"></p>
+    <p class="help" style="color:#b45309;" x-show="marginErr" x-text="marginErr"></p>
+    <div class="table-wrap" style="max-height:360px;overflow:auto;" x-show="marginRows.length">
+      <table class="app-table text-xs">
+        <thead>
+          <tr>
+            <th>行业</th>
+            <th>样本</th>
+            <th>毛利中位</th>
+            <th>毛利均值</th>
+            <th>净利中位</th>
+            <th>净利均值</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="row in marginRows" :key="row.industry">
+            <tr>
+              <td x-text="row.industry"></td>
+              <td x-text="marginN(row)"></td>
+              <td x-text="fmtPct(row.gm_median)"></td>
+              <td x-text="fmtPct(row.gm_mean)"></td>
+              <td x-text="fmtPct(row.nm_median)"></td>
+              <td x-text="fmtPct(row.nm_mean)"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 class="card-title">技术面 · 形态雷达</h2>
+    <p class="help" style="margin-bottom:8px;">过关池内找 MACD 底背离或看涨 K 线。</p>
+    <div class="help" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+      <label class="text-sm">回看交易日
+        <input type="number" class="form-input" style="width:56px;margin-left:4px;" min="10" max="60" x-model.number="radarLookback">
+      </label>
+      <label class="text-sm">范围
+        <select class="form-input" x-model="radarScope" style="margin-left:4px;">
+          <option value="fundamental">基本面过关池</option>
+          <option value="full">全市场（慢）</option>
+        </select>
+      </label>
+      <button type="button" class="btn btn-primary btn-sm" @click="runRadar()" :disabled="radarBusy">
+        <span x-text="radarBusy ? '扫描中…' : (radarScope === 'full' ? '全市场扫描' : '在过关池扫描')"></span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="showRadar()" :disabled="radarBusy || !radarMeta.hits">查看</button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="clearRadar()" :disabled="radarBusy">清除</button>
+    </div>
+    <p class="help" x-show="radarNote" x-text="radarNote"></p>
+    <p class="help" style="color:#6b7280;" x-show="radarDoneZero">过关池里常会出现 0 只命中：说明当日没有票同时触发上述技术条件，不是程序坏了。</p>
+    <p class="text-sm text-rose-700" x-show="radarErr" x-text="radarErr"></p>
+    <div class="radar-cards" style="margin-top:12px;display:flex;flex-direction:column;gap:8px;" x-show="radarShow && radarRows.length">
+      <template x-for="r in radarRows" :key="r.ts_code">
+        <div class="card" style="padding:10px 12px;margin:0;border:1px solid #e5e7eb;">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <strong x-text="r.tier || '—'"></strong>
+            <span class="col-code" x-text="r.ts_code"></span>
+            <span x-text="r.name"></span>
+            <span class="help" x-text="r.industry"></span>
+            <span :class="Number(r.pct_chg) >= 0 ? 'pos' : 'neg'" x-text="(r.pct_chg != null && r.pct_chg !== '' ? ((Number(r.pct_chg)>=0?'+':'') + Number(r.pct_chg).toFixed(2) + '%') : '—')"></span>
+            <span class="help" x-text="r.patterns"></span>
+            <span style="margin-left:auto;display:flex;gap:6px;">
+              <button type="button" class="btn btn-secondary btn-sm" @click="togglePickAndToast(r.ts_code)">勾选</button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="addOne(r.ts_code)">观察</button>
+              <a class="btn btn-primary btn-sm" :href="'/tech?source=shortlist&code='+encodeURIComponent(r.ts_code)">诊断</a>
+            </span>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 class="card-title">龙头扫描（日频截面）</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+      <button type="button" class="btn btn-primary btn-sm" @click="runDragon()" :disabled="dragonBusy">重新扫描</button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="showDragon()" :disabled="dragonBusy || !dragonMeta.hits">查看</button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="clearDragon()" :disabled="dragonBusy">清除</button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="addDragonAll()" x-show="dragonShow && dragonRows.length" :disabled="dragonBusy">全部加入观察</button>
+    </div>
+    <p class="help" x-show="dragonNote" x-text="dragonNote"></p>
+    <p class="text-sm text-rose-700" x-show="dragonErr" x-text="dragonErr"></p>
+    <div class="table-wrap" x-show="dragonShow && dragonRows.length">
+      <table class="app-table">
+        <thead><tr><th>代码</th><th>名称</th><th>行业</th><th>涨跌%</th><th>分</th><th></th></tr></thead>
+        <tbody>
+          <template x-for="r in dragonRows" :key="r.ts_code">
+            <tr>
+              <td class="col-code" x-text="r.ts_code"></td>
+              <td x-text="r.name"></td>
+              <td x-text="r.industry"></td>
+              <td x-text="r.pct"></td>
+              <td x-text="r.score"></td>
+              <td><button type="button" class="btn btn-secondary btn-sm" @click="addOne(r.ts_code)">观察</button></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 class="card-title">板块轮动（可选）</h2>
+    <p class="help">申万一级等权合成，看近期谁强；与过关池无先后依赖。</p>
+    <button type="button" class="btn btn-primary btn-sm" @click="runRotation()" :disabled="rotBusy">计算</button>
+    <p class="help" x-show="rotNote" x-text="rotNote"></p>
+    <div id="rotation-chart" style="margin-top:12px;"></div>
+  </div>
+</div>
+<script>
+function discoverPage() {
+  return {
+    rotBusy: false,
+    rotNote: '',
+    radarBusy: false,
+    radarErr: '',
+    radarRows: [],
+    radarLookback: 30,
+    radarNote: '',
+    radarDoneZero: false,
+    radarShow: false,
+    radarMeta: { asof: '', hits: 0 },
+    radarCache: [],
+    dragonRows: [],
+    dragonBusy: false,
+    dragonErr: '',
+    dragonNote: '',
+    dragonShow: false,
+    dragonMeta: { hits: 0 },
+    dragonCache: [],
+    marginRows: [],
+    marginNote: '',
+    marginErr: '',
+    fundBusy: false,
+    fundMsg: '',
+    fundErr: '',
+    fundThresholdRows: [],
+    fundPoolCount: 0,
+    thresholdCount: 0,
+    industryCount: 0,
+    poolLabel: '硬门槛',
+    poolModes: [
+      { id: 'threshold', label: '硬门槛', hint: '五层财务全过' },
+      { id: 'industry', label: '行业分', hint: '行业内总分达标' },
+      { id: 'intersect', label: '交集', hint: '两套都过，更严' },
+      { id: 'union', label: '并集', hint: '过门槛或过行业分，更宽' },
+    ],
+    funnel: {
+      universe_label: '沪深300',
+      pool_mode: 'threshold',
+      roe_min: 15,
+      netprofit_yoy_min: 10,
+      gross_margin_min: 30,
+      debt_max: 60,
+      ocf_to_profit_min: 0.8,
+      score_min: 18,
+      min_list_days: 365,
+      exclude_st: true,
+      exclude_bse: true,
+    },
+    funnelSaving: false,
+    funnelSaveMsg: '',
+    radarScope: 'fundamental',
+    picked: {},
+    shortlistCount: 0,
+    shortlistItems: [],
+    shortlistSaving: false,
+    shortlistMsg: '',
+    get pickedCount() {
+      return Object.keys(this.picked).filter((k) => this.picked[k]).length;
+    },
+    async init() {
+      await Promise.all([
+        this.loadRadarSummary(),
+        this.loadDragonSummary(),
+        this.loadFunnelSettings(),
+        this.loadFundPool(),
+        this.loadShortlist(),
+        this.loadIndustryMargins(),
+      ]);
+      if (this.fundPoolCount > 0 && !this.fundThresholdRows.length) {
+        this.fundMsg = `磁盘上有上次过关表 ${this.fundPoolCount} 只。点「载入上次过关表」继续勾选；打开本页不再自动铺开。`;
+      }
+    },
+    fmtPct(v) {
+      if (v == null || v === '') return '—';
+      const n = Number(v);
+      if (!Number.isFinite(n)) return '—';
+      return n.toFixed(1);
+    },
+    marginN(row) {
+      const n = row && row.n != null ? row.n : 0;
+      const ng = row && row.n_gm != null ? row.n_gm : 0;
+      if (ng && ng !== n) return `${n}（毛利${ng}）`;
+      return String(n);
+    },
+    async loadIndustryMargins() {
+      this.marginErr = '';
+      try {
+        const d = await App.get('/api/screen/industry-margins');
+        if (d && d.ok === false) {
+          this.marginErr = d.message || '行业利润率未算出';
+          this.marginRows = [];
+          this.marginNote = '';
+          return;
+        }
+        this.marginRows = d.rows || [];
+        this.marginNote = d.note || '';
+      } catch (e) {
+        this.marginErr = String(e);
+        this.marginRows = [];
+      }
+    },
+    async loadShortlist() {
+      try {
+        const d = await App.get('/api/screen/shortlist');
+        this.shortlistCount = d.count || 0;
+        this.shortlistItems = d.items || [];
+        const sel = {};
+        (d.codes || []).forEach((c) => { sel[c] = true; });
+        this.picked = { ...this.picked, ...sel };
+      } catch (e) { /* */ }
+    },
+    poolQuery() {
+      return encodeURIComponent(this.funnel.pool_mode || 'auto');
+    },
+    applyPoolTable(d) {
+      this.fundThresholdRows = d.rows || [];
+      this.fundPoolCount = d.count || this.fundThresholdRows.length;
+      this.thresholdCount = d.threshold_count || 0;
+      this.industryCount = d.industry_count || 0;
+      this.poolLabel = d.pool_label || this.poolLabel;
+    },
+    async loadFundThresholdRows() {
+      try {
+        const d = await App.get('/api/screen/fundamental-pool?pool=' + this.poolQuery() + '&detail=1');
+        this.applyPoolTable(d);
+      } catch (e) {
+        this.fundThresholdRows = [];
+        this.fundPoolCount = 0;
+        this.thresholdCount = 0;
+        this.industryCount = 0;
+      }
+    },
+    async onPoolModeChange() {
+      this.funnelSaveMsg = '';
+      this.fundErr = '';
+      try {
+        await App.post('/api/settings/course-screen', { pool_mode: this.funnel.pool_mode });
+      } catch (e) {
+        this.funnelSaveMsg = String(e);
+        return;
+      }
+      await this.loadFundThresholdRows();
+      if (this.fundThresholdRows.length) {
+        this.fundMsg = `已切到「${this.poolLabel}」：过关 ${this.fundPoolCount} 只（门槛 ${this.thresholdCount} / 行业分 ${this.industryCount}）。不必重跑财务。`;
+      } else if (this.thresholdCount || this.industryCount) {
+        this.fundMsg = `当前口径「${this.poolLabel}」过关 0 只（门槛 ${this.thresholdCount} / 行业分 ${this.industryCount}）。`;
+      }
+    },
+    async loadLastPoolTable() {
+      this.fundErr = '';
+      await this.loadFundThresholdRows();
+      if (this.fundThresholdRows.length) {
+        this.fundMsg = `已载入「${this.poolLabel}」过关表 ${this.fundThresholdRows.length} 只（门槛 ${this.thresholdCount} / 行业分 ${this.industryCount}）。勾选后点「保存勾选」才进入诊断。`;
+      } else {
+        this.fundMsg = '没有上次过关表。请先运行基本面筛选。';
+      }
+    },
+    async clearPoolTable() {
+      if (!window.confirm('清空磁盘上的上次过关表？短名单不会动。')) return;
+      this.fundErr = '';
+      const d = await App.post('/api/screen/fundamental-pool/clear', {});
+      if (d && d.ok === false) {
+        this.fundErr = d.message || '清空失败';
+        return;
+      }
+      this.fundThresholdRows = [];
+      this.fundPoolCount = 0;
+      this.fundMsg = '已清空过关表。再跑基本面筛选才会生成新表。';
+    },
+    async removeShortlistOne(code) {
+      const remain = this.shortlistItems
+        .filter((it) => it.ts_code !== code)
+        .map((it) => it.ts_code);
+      const d = await App.post('/api/screen/shortlist', { codes: remain, note: '选股页勾选' });
+      if (d && d.ok === false) {
+        this.shortlistMsg = d.message || '移出失败';
+        return;
+      }
+      this.picked[code] = false;
+      await this.loadShortlist();
+    },
+    async clearShortlist() {
+      if (!window.confirm('清空已保存短名单？过关表不会动。')) return;
+      this.shortlistSaving = true;
+      this.shortlistMsg = '';
+      try {
+        const d = await App.post('/api/screen/shortlist', { codes: [], note: '清空' });
+        this.shortlistCount = d.count || 0;
+        this.shortlistItems = [];
+        this.picked = {};
+        this.shortlistMsg = '短名单已清空。';
+      } catch (e) {
+        this.shortlistMsg = String(e);
+      } finally {
+        this.shortlistSaving = false;
+      }
+    },
+    togglePick(code) {
+      this.picked[code] = !this.picked[code];
+    },
+    pickAllPool() {
+      const next = { ...this.picked };
+      this.fundThresholdRows.forEach((r) => { next[r.ts_code] = true; });
+      this.picked = next;
+    },
+    pickNonePool() {
+      const next = { ...this.picked };
+      this.fundThresholdRows.forEach((r) => { next[r.ts_code] = false; });
+      this.picked = next;
+    },
+    pickRadarHits() {
+      const next = { ...this.picked };
+      this.radarRows.forEach((r) => { if (r.ts_code) next[r.ts_code] = true; });
+      this.picked = next;
+    },
+    async saveShortlist() {
+      this.shortlistSaving = true;
+      this.shortlistMsg = '';
+      const codes = Object.keys(this.picked).filter((k) => this.picked[k]);
+      try {
+        const d = await App.post('/api/screen/shortlist', { codes, note: '选股页勾选' });
+        this.shortlistCount = d.count || codes.length;
+        await this.loadShortlist();
+        this.shortlistMsg = `已保存 ${this.shortlistCount} 只到待诊断名单，可点「去诊断 →」。`;
+      } catch (e) {
+        this.shortlistMsg = String(e);
+      } finally {
+        this.shortlistSaving = false;
+      }
+    },
+    togglePickAndToast(code) {
+      this.picked[code] = !this.picked[code];
+      App.toast((this.picked[code] ? '已勾选: ' : '已取消: ') + code + '（记得点保存勾选）', 'success');
+    },
+    async addPickedToWatch() {
+      const codes = Object.keys(this.picked).filter((k) => this.picked[k]);
+      if (!codes.length) return;
+      if (codes.length > 8 && !window.confirm(
+        `要把 ${codes.length} 只都写入实盘「观察列表」吗？诊断请用「保存勾选」短名单；观察列表只适合少数长期跟踪。`
+      )) return;
+      await App.post('/api/watchlist/bulk', { codes, note: '选股短名单' });
+      App.toast('已加入观察 ' + codes.length + ' 只', 'success');
+    },
+    async loadFundamentalLatest() {
+      try {
+        const d = await App.get('/api/research/course-screen/latest');
+        if (!d.threshold_count && !d.industry_count && !d.pool_count) return;
+        this.fundPoolCount = d.pool_count || 0;
+        this.thresholdCount = d.threshold_count || 0;
+        this.industryCount = d.industry_count || 0;
+        if (d.pool_label) this.poolLabel = d.pool_label;
+        if (!this.fundMsg) {
+          this.fundMsg = `上次结果：口径「${this.poolLabel}」过关 ${this.fundPoolCount} 只（门槛 ${this.thresholdCount} / 行业分 ${this.industryCount}）。`;
+        }
+        await this.loadFundThresholdRows();
+      } catch (e) { /* 无缓存 */ }
+    },
+    async loadFunnelSettings() {
+      try {
+        const d = await App.get('/api/settings/course-screen');
+        const th = d.threshold || {};
+        const ir = d.industry_rank || {};
+        Object.assign(this.funnel, {
+          universe_label: d.universe_label || '沪深300',
+          pool_mode: d.pool_mode || 'threshold',
+          roe_min: th.roe_min,
+          netprofit_yoy_min: th.netprofit_yoy_min,
+          gross_margin_min: th.gross_margin_min,
+          debt_max: th.debt_max,
+          ocf_to_profit_min: th.ocf_to_profit_min,
+          score_min: ir.score_min,
+          min_list_days: d.min_list_days,
+          exclude_st: d.exclude_st,
+          exclude_bse: d.exclude_bse,
+        });
+        const hit = this.poolModes.find((m) => m.id === this.funnel.pool_mode);
+        if (hit) this.poolLabel = hit.label;
+      } catch (e) { /* 保持默认 */ }
+    },
+    async saveFunnel() {
+      this.funnelSaving = true;
+      this.funnelSaveMsg = '';
+      try {
+        const d = await App.post('/api/settings/course-screen', {
+          pool_mode: this.funnel.pool_mode,
+          roe_min: this.funnel.roe_min,
+          netprofit_yoy_min: this.funnel.netprofit_yoy_min,
+          gross_margin_min: this.funnel.gross_margin_min,
+          debt_max: this.funnel.debt_max,
+          ocf_to_profit_min: this.funnel.ocf_to_profit_min,
+          score_min: this.funnel.score_min,
+          min_list_days: this.funnel.min_list_days,
+          exclude_st: this.funnel.exclude_st,
+          exclude_bse: this.funnel.exclude_bse,
+        });
+        this.funnelSaveMsg = (d.message || '已保存') + '。数字改了需再运行筛选；口径已立刻生效。';
+      } catch (e) {
+        this.funnelSaveMsg = String(e);
+      } finally {
+        this.funnelSaving = false;
+      }
+    },
+    async loadFundPool() {
+      try {
+        const d = await App.get('/api/screen/fundamental-pool?pool=auto');
+        this.fundPoolCount = d.count || 0;
+        this.thresholdCount = d.threshold_count || 0;
+        this.industryCount = d.industry_count || 0;
+        if (d.pool_label) this.poolLabel = d.pool_label;
+      } catch (e) {
+        this.fundPoolCount = 0;
+      }
+    },
+    async loadRadarSummary() {
+      const d = await App.get('/api/research/pattern-radar/latest?top=15');
+      this.radarMeta = { asof: d.asof || '', hits: d.hits || 0 };
+      this.radarCache = d.preview || [];
+      if (d.asof || d.hits) {
+        this.radarNote = `上次雷达截至 ${d.asof || '—'}，命中 ${d.hits || 0} 只。点「查看」展开，或「清除」删掉缓存。`;
+      } else {
+        this.radarNote = d.message || '尚无扫描结果，请点「在过关池扫描」';
+      }
+    },
+    async showRadar() {
+      if (!this.radarCache || !this.radarCache.length) {
+        await this.loadRadarSummary();
+      }
+      this.radarRows = this.radarCache || [];
+      this.radarShow = this.radarRows.length > 0;
+      if (!this.radarShow) this.radarNote = '没有可查看的雷达结果。';
+    },
+    async clearRadar() {
+      if (!window.confirm('清除屏幕上的雷达结果，并删除上次缓存？')) return;
+      this.radarRows = [];
+      this.radarCache = [];
+      this.radarShow = false;
+      this.radarMeta = { asof: '', hits: 0 };
+      this.radarDoneZero = false;
+      try {
+        const d = await App.del('/api/research/pattern-radar/latest');
+        this.radarNote = (d && d.message) || '已清除雷达结果。';
+      } catch (e) {
+        this.radarNote = '已清空屏幕；缓存删除失败：' + String(e);
+      }
+    },
+    async runFundamental() {
+      this.fundBusy = true;
+      this.fundErr = '';
+      this.fundMsg = '正在拉齐财务数据，同时跑硬门槛和行业分…';
+      try {
+        const d = await App.post('/api/research/course-screen', {}, { timeoutMs: 120000 });
+        if (d && d.ok === false) {
+          this.fundErr = d.message || '筛选未跑通';
+          this.fundMsg = '';
+          return;
+        }
+        if (!d || !d.ok) throw new Error((d && d.message) || '失败');
+        this.fundPoolCount = d.pool_count || (d.pool_codes || []).length;
+        this.thresholdCount = d.threshold_count || 0;
+        this.industryCount = d.industry_count || 0;
+        if (d.pool_label) this.poolLabel = d.pool_label;
+        if (d.pool_mode) this.funnel.pool_mode = d.pool_mode;
+        this.fundMsg = `截至 ${d.asof}：门槛 ${this.thresholdCount} 只、行业分 ${this.industryCount} 只；当前「${this.poolLabel}」过关 ${this.fundPoolCount} 只。切口径会立刻换表。`;
+        await this.loadFundThresholdRows();
+      } catch (e) {
+        const s = String(e);
+        this.fundErr = s.startsWith('Error:') ? s.slice(6).trim() : s;
+        this.fundMsg = '';
+      } finally {
+        this.fundBusy = false;
+      }
+    },
+    async runDragon() {
+      this.dragonBusy = true;
+      this.dragonErr = '';
+      try {
+        const d = await App.post('/api/research/dragon', {});
+        if (!d.ok) throw new Error(d.message || '失败');
+        this.dragonRows = d.preview || [];
+        this.dragonCache = this.dragonRows;
+        this.dragonMeta = { hits: this.dragonRows.length };
+        this.dragonShow = this.dragonRows.length > 0;
+        this.dragonNote = this.dragonRows.length
+          ? `本次命中 ${this.dragonRows.length} 只。`
+          : (d.message || '尚无结果，可点重新扫描');
+      } catch (e) { this.dragonErr = String(e); }
+      finally { this.dragonBusy = false; }
+    },
+    async loadDragonSummary() {
+      const d = await App.get('/api/research/dragon/latest');
+      this.dragonCache = d.preview || [];
+      this.dragonMeta = { hits: d.hits || this.dragonCache.length || 0 };
+      if (this.dragonMeta.hits) {
+        this.dragonNote = `上次龙头命中 ${this.dragonMeta.hits} 只。点「查看」展开，或「清除」删掉缓存。`;
+      } else {
+        this.dragonNote = d.message || '尚无结果，可点重新扫描';
+      }
+    },
+    async showDragon() {
+      if (!this.dragonCache || !this.dragonCache.length) {
+        await this.loadDragonSummary();
+      }
+      this.dragonRows = this.dragonCache || [];
+      this.dragonShow = this.dragonRows.length > 0;
+      if (!this.dragonShow) this.dragonNote = '没有可查看的龙头结果。';
+    },
+    async clearDragon() {
+      if (!window.confirm('清除屏幕上的龙头结果，并删除上次缓存？')) return;
+      this.dragonRows = [];
+      this.dragonCache = [];
+      this.dragonShow = false;
+      this.dragonMeta = { hits: 0 };
+      try {
+        const d = await App.del('/api/research/dragon/latest');
+        this.dragonNote = (d && d.message) || '已清除龙头结果。';
+      } catch (e) {
+        this.dragonNote = '已清空屏幕；缓存删除失败：' + String(e);
+      }
+    },
+    async addOne(code) {
+      await App.post('/api/watchlist', { ts_code: code, note: '选股页' });
+      App.toast('已加入观察: ' + code, 'success');
+    },
+    async addDragonAll() {
+      const codes = this.dragonRows.map((r) => r.ts_code).filter(Boolean);
+      await App.post('/api/watchlist/bulk', { codes, note: '龙头扫描' });
+      App.toast('已加入 ' + codes.length + ' 只', 'success');
+    },
+    async runRotation() {
+      this.rotBusy = true;
+      this.rotNote = '';
+      try {
+        const d = await App.post('/api/research/rotation', {});
+        if (!d.ok) throw new Error(d.message || '失败');
+        this.rotNote = (d.asof || '') + ' · ' + (d.note || '');
+        const prev = d.preview || [];
+        if (prev.length) {
+          ChartKit.renderHBar(
+            'rotation-chart',
+            prev.map((x) => x.industry).reverse(),
+            prev.map((x) => x.score).reverse(),
+            '板块综合分'
+          );
+        }
+      } catch (e) { this.rotNote = String(e); }
+      finally { this.rotBusy = false; }
+    },
+    async runRadar() {
+      this.radarBusy = true;
+      this.radarErr = '';
+      this.radarDoneZero = false;
+      const inPool = this.radarScope === 'fundamental';
+      this.radarNote = inPool
+        ? `正在「${this.poolLabel}」过关池（${this.fundPoolCount || '?'} 只）内扫描…`
+        : '正在全市场扫描，请稍候…';
+      this.radarErr = '';
+      try {
+        const d = await App.post(
+          '/api/research/pattern-radar',
+          { lookback: this.radarLookback, top: 15, scope: this.radarScope, pool: this.funnel.pool_mode },
+          { timeoutMs: 180000 }
+        );
+        if (d && d.ok === false) {
+          this.radarErr = d.message || '扫描未跑通';
+          this.radarNote = '';
+          return;
+        }
+        if (!d || !d.ok) throw new Error((d && d.message) || '失败');
+        this.radarRows = d.preview || [];
+        this.radarCache = this.radarRows;
+        const hits = d.hits ?? this.radarRows.length;
+        this.radarMeta = { asof: d.asof || '', hits };
+        this.radarDoneZero = hits === 0;
+        this.radarShow = hits > 0;
+        this.radarNote = d.note || `截至 ${d.asof}，命中 ${hits} 只。`;
+      } catch (e) {
+        const s = String(e);
+        this.radarErr = s.startsWith('Error:') ? s.slice(6).trim() : s;
+        this.radarNote = '';
+      }
+      finally { this.radarBusy = false; }
+    },
+  };
+}
+</script>
+{% endblock %}

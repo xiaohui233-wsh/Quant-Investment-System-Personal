@@ -1,0 +1,37 @@
+{# 日常主路径：顶栏步骤条 + 本页说明（workflow_step 由路由传入） #}
+{% include "partials/workflow_strip.html" %}
+
+{% if workflow_step %}
+<div class="workflow-panel card">
+  <div class="workflow-panel-head">
+    <span class="workflow-phase">日频 · 不测盘中 · 不自动发单</span>
+    {% if workflow_step == 'morning' %}
+    <h2 class="workflow-panel-title">① 晨会：开盘前对照</h2>
+    <p class="workflow-panel-goal">看 VIX / QVIX / 利率与今日要点；生成简报不改仓。</p>
+    <ul class="workflow-todo">
+      <li>勾选是否刷新情报，再点「生成晨会」。</li>
+      <li>失败时先到系统页做账户日更，再试一次。</li>
+    </ul>
+    <a href="/discover" class="btn btn-primary btn-sm workflow-next">下一步 选股 →</a>
+
+    {% elif workflow_step == 'discover' %}
+    <h2 class="workflow-panel-title">② 选股：缩小候选池</h2>
+    <p class="workflow-panel-goal">先<strong>基本面</strong>过滤，再（可选）用<strong>技术雷达/龙头</strong>找形态。结果加入观察或待诊断，不自动买入。</p>
+    <ul class="workflow-todo">
+      <li>过关表可清空；雷达/龙头默认只显示摘要，点「查看」再铺开。</li>
+      <li>勾选保存后进诊断（在「更多」）；少数长期跟踪写进实盘观察。</li>
+    </ul>
+    <a href="/live" class="btn btn-primary btn-sm workflow-next">下一步 实盘 →</a>
+
+    {% elif workflow_step == 'live' %}
+    <h2 class="workflow-panel-title">③ 实盘：账本与观察</h2>
+    <p class="workflow-panel-goal">空仓时只显示账本空与观察列表；东财成交后在本页登记，系统不向券商发单。</p>
+    <ul class="workflow-todo">
+      <li>需要时：更新本账户行情（持仓 + 观察）。</li>
+      <li>下一轮：回到 <a href="/morning">晨会</a>。</li>
+    </ul>
+    <a href="/morning" class="btn btn-secondary btn-sm workflow-next">回到晨会</a>
+  {% endif %}
+  </div>
+</div>
+{% endif %}

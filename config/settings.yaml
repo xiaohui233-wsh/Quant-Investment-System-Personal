@@ -1,0 +1,449 @@
+# 个人A股日频量化：资金、股票池、因子、择时、费用全部集中在此
+# 改真实资金或参数只改这一处
+
+db:
+  # 库名/字符集/批量等非敏感项放这里；host/user/password 走 .env
+  database: xiaohui_trade
+  port: 3306
+  charset: utf8mb4
+  batch_size: 2000          # executemany 每批行数
+
+charles:
+  # 百炼嵌入模型名（须与 data/vector_store/index_meta.json 一致；更换需重建索引）
+  dashscope_embedding_model: text-embedding-v4
+
+intel:
+  # 批次 2：预测市场 / 舆情。只进提醒流，不映射仓位系数
+  vix:
+    # 东方财富全球指数日K；CBOE CSV 停在上一交易日，JSON 对本机 403
+    secid: "167.VIX"
+  qvix:
+    # 50ETF 平值期权 IV（剩余期限不少于 min_dte）；optbbs 文件已停更
+    fs: "m:10+c:510050"
+    min_dte: 7
+  polymarket:
+    keywords: ["China", "tariff", "Fed", "recession", "oil", "gold", "inflation"]
+    min_volume: 10000
+    top_n: 20
+    # 本机直连 Gamma 超时；经 polymarketanalytics.com 的 pm-proxy 转 public-search
+    proxy_url: "https://data-api.polymarketanalytics.com/v1/pm-proxy"
+  news:
+    default_code: "600519.SH"
+  # 晨报增量：A 股顶底辅助 + 中美财政/货币。只进提醒，不改仓
+  holder:
+    lookback_days: 7
+    name_keys:                  # 国家队名称命中，不含中石油
+      - 汇金
+      - 证金
+      - 社保
+    repurchase_max_rows: 4
+    issue_max_rows: 3
+    increase_max_rows: 3
+    reduce_max_rows: 3
+  policy:
+    lookback_days: 180
+    search_count: 5
+    max_per_grid: 2
+    searches:
+      - id: cn_monetary
+        label: 中国货币
+        cadence: weekly
+        query: site:www.pbc.gov.cn 货币政策
+        domains:
+          - pbc.gov.cn
+        allow_subdomain: false
+        topic_keys:
+          - 货币政策
+          - 降准
+          - 降息
+          - LPR
+          - MLF
+          - 公开市场
+          - 再贷款
+      - id: cn_fiscal
+        label: 中国财政
+        cadence: monthly
+        query: site:www.mof.gov.cn 财政政策
+        domains:
+          - mof.gov.cn
+        allow_subdomain: false
+        topic_keys:
+          - 财政政策
+          - 预算
+          - 国债
+          - 减税
+          - 专项债
+          - 财政支出
+      - id: us_monetary
+        label: 美国货币
+        cadence: weekly
+        query: site:www.federalreserve.gov FOMC statement
+        domains:
+          - federalreserve.gov
+        allow_subdomain: true
+        topic_keys:
+          - FOMC
+          - Federal Reserve
+          - federal funds
+          - interest rate
+          - rate cut
+          - rate hike
+      - id: us_fiscal
+        label: 美国财政
+        cadence: monthly
+        query: site:home.treasury.gov Treasury fiscal budget tax
+        domains:
+          - treasury.gov
+        allow_subdomain: true
+        topic_keys:
+          - Treasury
+          - budget
+          - tax
+          - deficit
+          - debt
+          - fiscal
+
+llm:
+  # provider 可切换（环境变量 LLM_PROVIDER 覆盖），对话均走 OpenAI 兼容协议；密钥一律走环境变量
+  provider: deepseek
+  timeout: 60
+  max_retries: 2
+  providers:
+    deepseek:
+      base_url: "https://api.deepseek.com"
+      model: "deepseek-flash"      # 官方现行推荐名，实际由 V4.1-Flash-1017 服务
+      api_key_env: DEEPSEEK_API_KEY
+      # DeepSeek 自研搜索引擎的独立检索接口（与对话同一把 key，按成功请求计费）
+      search_api_path: "/v1/tools/search"
+    dashscope:
+      # 阿里云百炼：可选 qwen / glm / deepseek 等多种模型
+      # base_url 含地域与业务空间 ID（如 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1），
+      # 且 API Key 按地域绑定，启用前按控制台填写（也可用 DASHSCOPE_BASE_URL 覆盖），未填即报错
+      base_url: ""
+      model: "qwen-plus"
+      api_key_env: DASHSCOPE_API_KEY
+      search_api_path: ""          # 百炼联网搜索是 chat 的 enable_search 参数，非独立检索接口
+  # 网页检索取证参数（scripts/collect_ext.py --catalyst 使用）
+  search:
+    count: 3                # 每个候选事件取几条检索结果
+    min_authority: 2        # 低于此权威度的结果不作证据
+    max_summary_chars: 160  # 证据摘要截断长度，控制送进模型的上下文
+    sleep_seconds: 0.3      # 逐事件检索间隔，规避账号级 QPS 上限
+
+data:
+  start_date: "20180101"
+  # 连续年报ROE需要更早的财务公告
+  fina_start_date: "20140101"
+  # 行情/财务主数据已统一入 MySQL；root 仅供 data/logs 采集日志与 data/preview 抽样文件
+  root: data
+  # 2000积分约每分钟200次，0.4秒间隔避免超频；AkShare 备份脚本共用该间隔
+  sleep_seconds: 0.4
+  # market_provider: tushare   # 日更默认 TuShare；可用 --akshare-update 或 scripts/update_data_akshare.py
+  # 国际现货日线：金投网页背后的集金号接口，写入 trade_spot_daily，回测代码用 ts_code
+  spot:
+    start_date: "20100101"
+    page_size: 500
+    history_url: "https://api.jijinhao.com/quoteCenter/history.htm"
+    style: 3                    # 3=日线
+    symbols:
+      - ts_code: "XAUUSD.SPOT"
+        name: "现货黄金"
+        quote_code: "JO_92233"
+        unit: "美元/盎司"
+        referer: "https://quote.cngold.org/gjs/gjhj_xhhj.html"
+
+universe:
+  index_code: "399300.SZ"
+  index_name: "沪深300"
+  # 控制台顶栏指数条；全市场日更时一并拉取（见 update_pipeline）
+  index_strip:
+    - code: "399300.SZ"
+      label: "沪深300"
+    - code: "000001.SH"
+      label: "上证指数"
+    - code: "399006.SZ"
+      label: "创业板指"
+    - code: "000905.SH"
+      label: "中证500"
+  min_list_days: 365
+  exclude_bse: true
+  exclude_st: true
+
+risk:
+  # 批次 3：Kris 八条。HALT/仓位系数只进提醒，不锁账户、不自动改仓
+  kris:
+    pre_trade:
+      max_order_amount: 20000
+      price_collar_pct: 0.05
+      atr_risk_pct: 0.01
+      atr_overshoot_ratio: 2.0
+    circuit_breaker:
+      max_daily_loss_pct: 0.02
+      atr_stop_multiplier: 2.0
+
+account:
+  init_cash: 50000.0
+  max_stocks: 5
+  top_n: 8
+  max_stock_weight: 0.50
+  max_gross_weight: 1.0
+  risk_pct: 0.01
+  atr_period: 14
+  atr_stop_mult: 1.0
+
+costs:
+  # 对齐东方财富APP开户默认全佣万2.5；股票过户费中登双向万0.1
+  # ETF（510300）：佣金同样万2.5、单笔最低5元；免印花税、免过户费
+  commission_rate: 0.00025
+  min_commission: 5.0
+  transfer_fee: 0.00001
+  stamp_tax: 0.0005
+  stamp_tax_old: 0.001
+  stamp_tax_cut_date: "2023-08-28"
+
+factors:
+  rebalance: monthly
+  roe_years: 2
+  roe_min: 15.0
+  roe_min_finance: 10.0
+  debt_max: 50.0
+  ocf_to_profit_min: 0.8
+  gross_margin_pct: 0.60
+  pe_lookback_years: 3
+  # 金融股负债率和毛利率口径不同，不套用 50% / 分位门槛
+  skip_debt_industries:
+    - 银行
+    - 非银金融
+  weights:
+    roe: 0.30
+    margin: 0.25
+    value: 0.25
+    peg: 0.20
+
+tech_factors:
+  # 第六周技术因子链（scripts/run_factor_ic.py、run_tech_select_backtest.py）
+  preprocess: mad              # mad | sigma
+  neutralize: true
+  ic_horizons: [1, 20]
+  ic_lookback_days: 504
+  ic_min_abs: 0.02
+  min_cross_section: 30
+  n_quantiles: 5
+  panel_min_bars: 120
+  score_horizon: 20
+  score_max_factors: 8
+  score_factors: []            # 非空则固定用于合成 score，否则读 ic_summary 自动筛选
+  ml:
+    model_type: null           # null=运行时 lgb→xgb→sklearn
+    event_params: {}           # turtle_ml / chan_ml 稀疏事件分类器超参覆盖
+
+timing:
+  adx_period: 14
+  adx_trend_th: 25.0
+  grid_n_side: 4            # 单侧网格档数，供 screen 网格资金容量估算(2*n_side+1 格)
+  macd_short: 12
+  macd_long: 26
+  macd_signal: 9
+  ma_period: 20
+  donchian_entry: 20
+  donchian_exit: 10
+
+sleeves:
+  # 对照回测用。权重归零=不启用，改回正数即可重跑
+  etf_core_weight: 0.0
+  etf_trend_weight: 0.0
+  leader_weight: 0.0
+  quality_weight: 0.0
+  leader_n: 3
+  etf_code: "563020.SH"
+  etf_name: "易方达中证红利低波动ETF"
+  etf_ma_period: 60
+
+backtest:
+  # 与 data.start_date 对齐；页面可改，结束空=最新行情日
+  start_date: "2018-01-01"
+  end_date: ""
+
+grid_research:
+  compare_code: "563020.SH"
+  classic:
+    code: "563020.SH"
+    lookback: 60
+    n_grids: 8
+    range_buffer: 0.02
+  pivot:
+    code: "563020.SH"
+    box_window: 30
+    break_pct: 0.005
+    n_grids: 6
+  dragon_backtest:
+    top_k: 5
+    hold_days: 5
+    start_capital: 1000000.0
+  rotation_backtest:
+    min_stocks: 3
+
+rl:
+  code: "563020.SH"
+  train_start: "2020-01-01"
+  train_end: ""
+  lookback: 5
+  norm_window: 252
+  train_episodes: 80
+  model_file: "outputs/rl/models/dqn_latest.pth"
+  signal_actions: {0: "hold", 1: "buy", 2: "sell"}
+
+research:
+  five_step:
+    index_dir: "third_party/charles_bundle/charles-nanobot/data/vector_db"
+    output_dir: "outputs/research/five_step"
+
+review:
+  # 批次 4：复盘研究工具，不改仓、不写 ledger
+  brinson_lookback: 20          # 持仓快照到期末的交易日数
+  walk_forward:
+    train_window: 60
+    test_window: 20
+    code: "600519.SH"          # 默认双均线 WF 标的
+  lifecycle:
+    registry_file: "outputs/lifecycle/registry.json"
+
+technique:
+  # 技术策略回测：数据走 DataHub，仓位/止损走 account 段，费用走 costs 段
+  code: "600519.SH"        # 单票标的，CLI --code 可覆盖
+  custom_dir: "strategies" # 自定义策略目录（项目根相对路径）：.py 内定义 STRATEGY_META + Strategy 类
+  strategies:              # 内置技术策略参数（含海龟族），同类参数只存一处
+    double_ma: {fast: 10, slow: 30}
+    macd: {short: 12, long: 26, signal: 9}
+    rsi: {period: 14, oversold: 30.0, overbought: 70.0}
+    bollinger: {period: 20, devfactor: 2.0}
+    bias: {period: 20, buy_threshold: -6.0, sell_threshold: 3.0}
+    momentum: {period: 20, threshold: 5.0}
+    macd_divergence: {lookback: 30, fast: 12, slow: 26, signal: 9}
+    # MACD 量价增强：vol_mult 主参 0.9，保守可提至 1.1
+    macd_vol: {short: 12, long: 26, signal: 9, vol_mult: 0.9, vol_period: 20, sell_vol_filter: false, profit_trigger: 5.0, pullback_exit: 3.0}
+    bollinger_mid: {period: 20, devfactor: 2.0}
+    adaptive: {adx_period: 14, trend_th: 25.0, range_th: 20.0, short: 12, long: 26, signal: 9, rsi_period: 14, rsi_low: 30.0, rsi_high: 70.0}
+    # 海龟族（仅 technique 回测）
+    turtle_simple: {entry_period: 20, exit_period: 10}
+    turtle_adx: {entry_period: 20, exit_period: 10, adx_period: 14, adx_min: 15.0}
+    turtle_mtf: {daily_entry: 20, daily_exit: 10, weekly_period: 8}
+    turtle_ml:
+      entry_period: 20
+      exit_period: 10
+      atr_period: 20
+      ml_threshold: 0.5
+      feature_start: "2024-01-01"   # 特征/指标 warmup；train_split 前仅用于训练
+      train_split: "2025-01-01"
+      exclude_target_from_train: true  # 测某标的时该标的不进入训练池
+      min_total_events: 10
+      min_train_events: 5
+      min_test_events: 3
+      train_codes:
+        - "600519.SH"
+        - "300750.SZ"
+        - "510300.SH"
+        - "688981.SH"
+        - "601318.SH"
+        - "159941.SZ"
+    # 缠论（chan.py vendor）；--strategy all 不含下列键，须显式指定
+    chan_third_buy:
+      take_profit_pct: 0.15
+      use_chan_stop: true
+      fallback_stop_pct: 0.93
+      chan_config: {}   # 透传 CChanConfig 字典
+    chan_third_buy_trail:
+      atr_exit_mult: 2.5
+      breakeven_pct: 0.05
+      lock_profit_pct: 0.10
+      lock_amount_pct: 0.05
+      use_chan_stop: true
+      fallback_stop_pct: 0.93
+      chan_config: {}
+    chan_third_buy_mtf:
+      take_profit_pct: 0.15
+      use_chan_stop: true
+      fallback_stop_pct: 0.93
+      mtf_engine: resample   # resample | qjt
+      chan_config: {}
+    chan_third_buy_qjt:
+      take_profit_pct: 0.15
+      use_chan_stop: true
+      fallback_stop_pct: 0.93
+      mtf_engine: qjt
+      chan_config: {}
+    chan_third_buy_ml:
+      take_profit_pct: 0.15
+      use_chan_stop: true
+      fallback_stop_pct: 0.93
+      ml_threshold: 0.5
+      feature_start: "2015-01-01"   # 三买样本稀少，特征窗需早于 train_split
+      train_split: "2022-01-01"
+      exclude_target_from_train: true
+      min_total_events: 10
+      min_train_events: 5
+      min_test_events: 3
+      chan_config: {}
+      train_codes:
+        - "600519.SH"
+        - "300750.SZ"
+        - "510300.SH"
+        - "688981.SH"
+        - "601318.SH"
+        - "159941.SZ"
+
+course_screen:
+  # 基本面财务筛选（配置键 course_screen；入口 scripts/course_screen.py）：沪深300成分，公告日对齐，只筛选不回测
+  pool_mode: union  # 过关表：threshold 硬门槛 / industry 行业分 / intersect 交集 / union 并集
+  threshold:            # 筛选1：5 层绝对阈值
+    roe_min: 15.0
+    netprofit_yoy_min: 10.0
+    gross_margin_min: 30.0
+    debt_max: 60.0
+    ocf_to_profit_min: 0.8   # 原口径为现金流/营收>=10%，此处沿用库内现金流/净利润
+  industry_rank:        # 筛选2：行业内 1~5 分制，总分 5~25
+    score_min: 18
+
+etf_screen:
+  # 准入闸门：不满足直接淘汰，不进入网格/趋势判定
+  min_years: 3.0            # 历史不足则指标全噪声
+  min_amount_yi: 2.0        # 日均成交额（亿元），fund_daily amount 单位千元
+  max_tick_step: 0.50       # 最小价位 0.001 占格宽比例上限，与绝对价格无关
+  cost_rate: 0.0005         # 单边佣金，ETF 免印花税与过户费
+  min_commission: 5.0       # 单笔最低佣金，格内金额太小会被它吃掉
+  min_grid_amount: 20000.0  # 单格最低成交金额，用于推算可行最小本金
+
+  # 网格/趋势判定
+  atr_mult: 1.5             # 格宽 = atr_mult * 日均ATR，且不低于 min_step_pct
+  min_step_pct: 0.010
+  max_step_pct: 0.070       # 超过此格宽视为网格无吞吐
+  hurst_grid_max: 0.52
+  hurst_grid_soft: 0.58
+  swing_grid: 8.0           # 摆动/年 达到此数才算网格有吞吐
+  swing_marginal: 4.0
+  ref_step: 0.020           # 固定参照格宽，摆动对格宽极敏感，用同一把尺横比
+  levels_safe: 8            # 60 日区间可容纳格数
+  levels_fragile: 4
+  er_trend: 0.18            # 60 日效率比中位数，高于此偏趋势
+
+  # 当前状态开关
+  adx_grid_on: 20.0
+  adx_trend_on: 25.0
+  ma_period: 60
+
+  # T+0 判定：沪市债券/黄金按前缀，跨境靠 (QDII) 标识，深市非股票型当商品
+  t0_sh_prefix: ["511", "518"]
+  t0_qdii_tag: "QDII"
+  t0_sz_non_stock: true
+
+etf_alloc:
+  # 配置仓粗筛，和 etf_screen 的网格闸门分开。近一年日线过门槛后再拉全历史
+  min_amount_yi: 3.0        # 日均成交额（亿元），比网格闸门 2 亿更严
+  min_list_years: 2.0       # 探针窗口按实际有行情年数计
+  min_vol: 0.08             # 权益年化波动下限，挡住货基式品种
+  max_vol: 0.25             # 权益年化波动上限，创业板/科创/中概通常过不了
+  max_vol_gold: 0.35        # 黄金近一年实现波动常高于权益，单独放宽
+  min_vol_bond: 0.01
+  max_vol_bond: 0.08
+  probe_per_sleeve: 12      # 每桶按募集规模取探针，另加 SEED_CODES
+  keep_per_sleeve: 2        # 同指数去重后每桶最多留几只

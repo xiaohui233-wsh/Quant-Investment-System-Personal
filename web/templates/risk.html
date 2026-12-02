@@ -1,0 +1,308 @@
+{% extends "base.html" %}
+{% block title %}风控管理 -- Xiaohui Trade{% endblock %}
+{% block content %}
+<div x-data="riskPage()" x-init="load()">
+  <div class="page-head">
+    <h1>风控体检</h1>
+    <p>对照账户上限看占用与止损距离；规则在本页改、写回配置。只提醒，不锁仓、不改成交。</p>
+  </div>
+  <template x-if="err"><p class="banner-err" x-text="err"></p></template>
+  <p class="page-loading" x-show="loading"><span class="qa-loader">同步风控快照<span class="qa-loader-dots"><i></i><i></i><i></i></span></span></p>
+
+  <div x-show="!loading">
+    <div class="risk-env" x-show="env.length">
+      <template x-for="it in env" :key="it.key">
+        <div class="risk-env-item">
+          <span class="k" x-text="it.label"></span>
+          <span class="v" x-text="fmtEnv(it)"></span>
+          <span class="m" x-show="it.asof" x-text="it.asof"></span>
+          <span class="m" :class="chgClass(it.chg)" x-show="it.chg != null" x-text="fmtChg(it)"></span>
+        </div>
+      </template>
+    </div>
+    <p class="help" style="margin:-8px 0 16px;" x-show="env.length">
+      中国10Y 对照国债 ETF；黄金对照观察列表。QVIX 是 A 股 50ETF 期权波动（比 VIX 更贴 A 股），≥20 少开新仓。只作环境，不改仓。
+    </p>
+
+    <!-- x-if 而非 x-show：快照未到时 book 是 null，x-show 仍会创建并求值子节点 -->
+    <template x-if="book">
+    <div class="risk-kpis">
+      <div class="risk-kpi">
+        <p class="lab">净值</p>
+        <p class="val" x-text="fmtMoney(book.equity)"></p>
+        <p class="sub" x-text="'现金 ' + fmtMoney(book.cash)"></p>
+      </div>
+      <div class="risk-kpi">
+        <p class="lab">合计仓位</p>
+        <p class="val" x-text="(book.gross_pct ?? '—') + '%'"></p>
+        <p class="sub">
+          上限 <span x-text="book.gross_cap_pct"></span>%
+          <span class="risk-tag" :class="tagClass(book.gross_status)" x-text="book.gross_status"></span>
+        </p>
+        <div class="occ-track">
+          <div class="occ-fill" :class="occClass(book.gross_status)"
+               :style="'width:' + occWidth(book.gross_pct, book.gross_cap_pct) + '%'"></div>
+        </div>
+      </div>
+      <div class="risk-kpi">
+        <p class="lab">持股只数</p>
+        <p class="val"><span x-text="book.names"></span>/<span x-text="book.names_cap"></span></p>
+        <p class="sub"><span class="risk-tag" :class="tagClass(book.names_status)" x-text="book.names_status"></span></p>
+      </div>
+      <div class="risk-kpi">
+        <p class="lab">当日浮动</p>
+        <p class="val" :class="pnlClass(book.day_pnl)" x-text="fmtSigned(book.day_pnl, book.day_pnl_pct)"></p>
+        <p class="sub">
+          熔断 <span x-text="book.halt_pct"></span>%
+          <span class="risk-tag" :class="tagClass(book.daily_status)" x-text="book.daily_status"></span>
+        </p>
+      </div>
+    </div>
+    </template>
+    <template x-if="book && book.quotes_asof">
+      <p class="help" style="margin:-8px 0 16px;">现价截至 <span x-text="book.quotes_asof"></span></p>
+    </template>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2 class="card-title">仓位与止损规则</h2>
+      <p class="help">改完点保存即写回配置，本页体检马上按新上限重算。</p>
+      <div class="risk-fields">
+        <label>初始资金
+          <input type="number" step="1000" class="form-input" x-model.number="rules.init_cash">
+        </label>
+        <label>最多持股
+          <input type="number" step="1" min="1" class="form-input" x-model.number="rules.max_stocks">
+        </label>
+        <label>单票上限 %
+          <input type="number" step="1" min="1" max="100" class="form-input" x-model.number="rules.max_stock_weight_pct">
+        </label>
+        <label>合计仓位上限 %
+          <input type="number" step="1" min="1" max="100" class="form-input" x-model.number="rules.max_gross_weight_pct">
+        </label>
+        <label>单笔风险 %
+          <input type="number" step="0.1" min="0.1" class="form-input" x-model.number="rules.risk_pct">
+        </label>
+        <label>ATR 周期
+          <input type="number" step="1" min="2" class="form-input" x-model.number="rules.atr_period">
+        </label>
+        <label>止损倍数（N）
+          <input type="number" step="0.1" min="0.1" class="form-input" x-model.number="rules.atr_stop_mult">
+        </label>
+        <label>单日亏损熔断 %
+          <input type="number" step="0.1" min="0.1" class="form-input" x-model.number="rules.max_daily_loss_pct">
+        </label>
+      </div>
+      <details style="margin-top:12px;">
+        <summary class="help">下单闸门（目前无自动发单，改了只影响提醒口径）</summary>
+        <div class="risk-fields">
+          <label>单笔金额上限
+            <input type="number" step="1000" class="form-input" x-model.number="rules.max_order_amount">
+          </label>
+          <label>价格偏离 %
+            <input type="number" step="0.5" class="form-input" x-model.number="rules.price_collar_pct">
+          </label>
+          <label>ATR 仓位风险 %
+            <input type="number" step="0.1" class="form-input" x-model.number="rules.atr_risk_pct">
+          </label>
+          <label>ATR 超配倍数
+            <input type="number" step="0.1" class="form-input" x-model.number="rules.atr_overshoot_ratio">
+          </label>
+          <label>风控止损倍数
+            <input type="number" step="0.1" class="form-input" x-model.number="rules.atr_stop_multiplier">
+          </label>
+        </div>
+      </details>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary btn-sm" @click="saveRules()" :disabled="saving">
+          <span x-text="saving ? '保存中…' : '保存规则'"></span>
+        </button>
+        <span class="help" x-show="saveMsg" x-text="saveMsg"></span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2 class="card-title">持仓体检（<span x-text="positions.length"></span>）</h2>
+      <p class="help">止损价 = 成本 − 止损倍数 × 日波动。离止损看现价还差多少才碰到这条线；债基日波动很小，止损会贴着成本。</p>
+      <div class="table-wrap" x-show="positions.length">
+        <table class="app-table nowrap">
+          <thead>
+            <tr>
+              <th>代码</th>
+              <th>名称</th>
+              <th class="text-right">份数</th>
+              <th class="text-right">成本</th>
+              <th class="text-right">现价</th>
+              <th class="text-right">盈亏%</th>
+              <th class="text-right">市值</th>
+              <th class="text-right">占净值</th>
+              <th>占用</th>
+              <th class="text-right">日波动</th>
+              <th class="text-right">止损价</th>
+              <th class="text-right">离止损</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="p in positions" :key="p.ts_code">
+              <tr>
+                <td class="col-code" x-text="p.ts_code"></td>
+                <td x-text="p.name"></td>
+                <td class="text-right" x-text="p.shares"></td>
+                <td class="text-right" x-text="fmtPx(p.cost_price)"></td>
+                <td class="text-right" x-text="fmtPx(p.last_price)"></td>
+                <td class="text-right" :class="pnlClass(p.float_pnl_pct)"
+                    x-text="p.float_pnl_pct != null ? p.float_pnl_pct.toFixed(2)+'%' : '—'"></td>
+                <td class="text-right" x-text="p.market_value != null ? fmtMoney(p.market_value) : '—'"></td>
+                <td class="text-right" x-text="p.weight_pct != null ? p.weight_pct.toFixed(2)+'%' : '—'"></td>
+                <td><span class="risk-tag" :class="tagClass(p.status)" x-text="p.status"></span></td>
+                <td class="text-right" x-text="fmtAtr(p)"></td>
+                <td class="text-right" x-text="fmtPx(p.stop_price)"></td>
+                <td class="text-right" :class="p.stop_hit ? 'neg' : ''" x-text="fmtStopGap(p)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <p class="help" x-show="!positions.length">当前无持仓</p>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2 class="card-title">计划触及</h2>
+      <p class="help">只看收盘有没有碰到你在<a href="/plans">交易计划</a>里写的价。改数字去计划页；本页持仓止损仍是成本 − N×ATR。</p>
+      <ul class="help" style="list-style:none;padding:0;margin:8px 0 0;" x-show="planAlerts.length">
+        <template x-for="(w, i) in planAlerts" :key="w.ts_code + i">
+          <li style="margin-bottom:8px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;">
+            <span class="risk-tag" :class="w.hits && w.hits.length ? 'risk-tag-over' : 'risk-tag-near'"
+                  x-text="w.hits && w.hits.length ? '触及' : '未写价'"></span>
+            <span style="flex:1;min-width:140px;" x-text="w.ts_code + ' ' + (w.name || '') + ' ' + ((w.hits || []).join('；') || '计划未写止损/止盈')"></span>
+            <a class="btn btn-primary btn-sm" style="flex-shrink:0;" :href="'/plans?code=' + encodeURIComponent(w.ts_code)">改计划</a>
+          </li>
+        </template>
+      </ul>
+      <p class="help" x-show="!planAlerts.length">没有收盘触及，也没有「写了计划却没填价」。名单和改价在交易计划页。</p>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">本页结论</h2>
+      <p class="help">只汇总这页体检出来的问题，不改仓、不掺研究日志。</p>
+      <ul class="help" style="list-style:none;padding:0;margin:8px 0 0;" x-show="findings.length">
+        <template x-for="(f, i) in findings" :key="i">
+          <li style="margin-bottom:8px;display:flex;gap:8px;align-items:flex-start;">
+            <span class="risk-tag" :class="tagClass(f.level === 'over' ? '超上限' : '接近上限')"
+                  x-text="f.level === 'over' ? '超上限' : '接近'"></span>
+            <span x-text="f.text"></span>
+          </li>
+        </template>
+      </ul>
+      <p class="help" x-show="!findings.length">没有越界，也没有收盘触及止损。</p>
+    </div>
+  </div>
+</div>
+<script>
+function riskPage() {
+  return {
+    err: '',
+    loading: true,
+    saving: false,
+    saveMsg: '',
+    rules: {},
+    book: null,
+    env: [],
+    positions: [],
+    watch: [],
+    findings: [],
+    get planAlerts() {
+      return (this.watch || []).filter((w) => {
+        if (w.hits && w.hits.length) return true;
+        return !!(w.has_plan && w.stop == null && w.target == null);
+      });
+    },
+    async load() {
+      this.loading = true;
+      this.err = '';
+      try {
+        const d = await App.get('/api/risk/snapshot');
+        if (!d.ok) throw new Error(d.message || '失败');
+        this.rules = Object.assign({}, d.rules || {});
+        this.book = d.book || null;
+        this.env = d.env || [];
+        this.positions = d.positions || [];
+        this.watch = d.watch || [];
+        this.findings = d.findings || [];
+      } catch (e) { this.err = String(e); }
+      finally { this.loading = false; }
+    },
+    async saveRules() {
+      this.saving = true;
+      this.saveMsg = '';
+      this.err = '';
+      try {
+        const d = await App.post('/api/settings/risk', this.rules);
+        if (!d.ok) throw new Error(d.message || d.detail || '保存失败');
+        this.saveMsg = d.message || '已保存';
+        await this.load();
+      } catch (e) { this.err = String(e); }
+      finally { this.saving = false; }
+    },
+    tagClass(s) {
+      if (s === '超上限') return 'risk-tag-over';
+      if (s === '接近上限') return 'risk-tag-near';
+      return 'risk-tag-ok';
+    },
+    occClass(s) {
+      if (s === '超上限') return 'over';
+      if (s === '接近上限') return 'near';
+      return '';
+    },
+    occWidth(pct, cap) {
+      if (pct == null || !cap) return 0;
+      return Math.max(0, Math.min(100, (pct / cap) * 100));
+    },
+    fmtMoney(v) {
+      if (v == null || v === '') return '—';
+      return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+    },
+    fmtPx(v) {
+      if (v == null || v === '') return '—';
+      const n = Number(v);
+      return n.toFixed(Math.abs(n) >= 100 ? 3 : 4);
+    },
+    fmtAtr(p) {
+      if (p.atr == null) return '—';
+      const body = this.fmtPx(p.atr);
+      return p.atr_pct != null ? body + '（' + Number(p.atr_pct).toFixed(2) + '%）' : body;
+    },
+    fmtStopGap(p) {
+      if (p.stop_hit) return '已跌破';
+      if (p.stop_gap == null) return '—';
+      const pct = p.stop_dist_pct != null ? '（' + Number(p.stop_dist_pct).toFixed(2) + '%）' : '';
+      return '还差 ' + this.fmtPx(p.stop_gap) + pct;
+    },
+    fmtSigned(v, pct) {
+      if (v == null) return '—';
+      const sign = v > 0 ? '+' : '';
+      const n = sign + Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+      return pct == null ? n : n + '（' + Number(pct).toFixed(2) + '%）';
+    },
+    pnlClass(v) {
+      if (v == null) return '';
+      return v >= 0 ? 'pos' : 'neg';
+    },
+    fmtEnv(it) {
+      if (it.value == null) return '暂无';
+      const n = Number(it.value);
+      const body = Number.isInteger(n) ? String(n) : n.toLocaleString('zh-CN', { maximumFractionDigits: 4 });
+      return body + (it.suffix || '');
+    },
+    fmtChg(it) {
+      if (it.chg == null) return '';
+      const sign = it.chg > 0 ? '+' : '';
+      return sign + it.chg + (it.chg_suffix || '');
+    },
+    chgClass(v) {
+      if (v == null || v === 0) return '';
+      return v > 0 ? 'pos' : 'neg';
+    },
+  };
+}
+</script>
+{% endblock %}
