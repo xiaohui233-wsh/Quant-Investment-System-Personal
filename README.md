@@ -19,6 +19,24 @@
 | 控制台 | `/morning` 晨会、`/live` 实盘与记账、`/discover` 选股、`/tech` 技术看板、`/backtest` 回测、`/strategies` 选策略、`/risk` 风控、`/plans` 交易计划、`/review` 复盘、`/system` 系统状态、`/chat` 投研对话 |
 | 提醒 | VIX / QVIX / Polymarket / 恐惧指数 / 黄金监控快照，只进提醒流，不改仓位 |
 
+## 界面截图
+
+截图取自本机运行环境，行情与报告期为当时截面。
+
+| 晨会 | 选股 |
+| --- | --- |
+| ![晨会](assets/screenshots/01-morning.png) | ![选股](assets/screenshots/02-discover.png) |
+| 利率 / 波动率 / PMI 环境卡片与政策资金要点 | 过关口径、形态雷达、龙头扫描与板块轮动 |
+
+| 实盘 | 回测验证 |
+| --- | --- |
+| ![实盘](assets/screenshots/03-live.png) | ![回测验证](assets/screenshots/04-backtest.png) |
+| 观察列表与手工记账，写入本地 ledger CSV | 净值曲线与总收益 / 年化 / 回撤 / 夏普摘要 |
+
+![投研对话](assets/screenshots/05-chat.png)
+
+*投研对话为可选模块，需配置 LLM key 与本地知识库索引。*
+
 ## 目录结构
 
 ```
