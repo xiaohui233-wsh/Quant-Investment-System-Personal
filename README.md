@@ -1,5 +1,8 @@
 # 个人量化投研控制台
 
+![License](https://img.shields.io/badge/License-MIT-green.svg)
+![Python](https://img.shields.io/badge/Python-3.11%2B-blue.svg)
+
 面向 A 股 / ETF / 黄金日频的个人量化工作台：MySQL 数据仓 + 因子与策略研究 + FastAPI 控制台 + 可选的大模型投研助手。
 
 全部为研究工具，**不接券商接口、不自动下单**，仓位与账本都在本地 CSV 里手工维护。
@@ -49,6 +52,10 @@ data/ outputs/ ledger/   运行时数据与产物（不入库）
 ## 快速开始
 
 ```bash
+# 0. 获取代码
+git clone https://github.com/xiaohui233-wsh/Quant-Investment-System-Personal.git
+cd Quant-Investment-System-Personal
+
 # 1. 安装依赖
 pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
